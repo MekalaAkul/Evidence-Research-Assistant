@@ -97,3 +97,23 @@ def test_log_file_is_appended_not_overwritten(tmp_path):
     _, log = setup(tmp_path)
     log.info("second")
     assert [x["event"] for x in read(path)] == ["first", "second"]
+
+
+def _deep(n, key):
+    if n == 0:
+        raise RuntimeError(f"the real error, key={key}")
+    _deep(n - 1, key)
+
+
+def test_a_long_traceback_keeps_its_final_error_line_and_is_still_redacted(tmp_path):
+    """Regression: the error line is LAST in a traceback, so truncating to 200 chars deleted it. This only showed
+    up in a fresh clone, where a longer file path pushed it past the cut. Independent of path length now."""
+    path, log = setup(tmp_path)
+    try:
+        _deep(12, KEY)
+    except RuntimeError:
+        log.error("boom", exc_info=True)
+    exc = read(path)[0]["exception"]
+    assert len(exc) > 500                                   # genuinely long, so truncation would have cut it
+    assert "RuntimeError: the real error" in exc and "...[+" not in exc
+    assert KEY not in exc and KEY not in path.read_text()

@@ -58,7 +58,13 @@ def make_truncator(full_text: bool):
         return f"{s[:MAX_TEXT]}...[+{len(s) - MAX_TEXT} chars]"
 
     def processor(_logger, _method, event_dict):
-        return _walk(event_dict, trunc)
+        # Tracebacks put the error line LAST, so cutting them to MAX_TEXT would delete exactly the part that says
+        # what went wrong. They are already redacted by the processor before this one, and are bounded in size.
+        exc = event_dict.pop("exception", None)
+        out = _walk(event_dict, trunc)
+        if exc is not None:
+            out["exception"] = exc
+        return out
 
     return processor
 
