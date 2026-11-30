@@ -1,0 +1,63 @@
+# Failure catalog
+
+Every entry says what we **actually observed** and how. Status values:
+**live** = reproduced against the real Groq API · **local** = reproduced against a server on this machine ·
+**simulated** = scripted/faked, never seen for real · **not reproduced** = we tried or could not.
+Evidence lives in `logs/*.jsonl` (query with `jq`) and in the `labs/` scripts named in each entry.
+Observed on `openai/gpt-oss-20b`, Groq free tier, November 2026. Sample sizes are small (2-10); read them as "this happens", not "this happens X% of the time".
+
+## A. Network and API side
+
+| # | Failure | What you see | Cause | Our handling | Status / evidence |
+|---|---|---|---|---|---|
+| A1 | Server unreachable | `APIConnectionError`, no HTTP status | nothing listening / no route | `TransientError` -> bounded retry | live: `failures_lab.py api` |
+| A2 | DNS failure | same, fails in ~0.03s | host does not resolve | `TransientError`. **Gap:** a typo'd host never recovers but is still retried until `max_attempts` | live: `failures_lab.py net` |
+| A3 | Timeout | `APITimeoutError` | server accepted the connection but answered too slowly | `TransientError` -> retry | live (read timeout 50ms). A 1ms *total* timeout produced `Network is unreachable` instead: you get the FIRST thing that fails |
+| A4 | Bad or missing API key | 401 `invalid_api_key` | wrong key | `AuthError`, never retried | live |
+| A5 | Model retired or misspelled | 404 `model_not_found` | `llama-3.1-8b-instant` no longer exists; typos | `ModelNotFoundError`, never retried | live: `raw_http.py --model ...` |
+| A6 | Rate limit (tokens/min) | 429, `retry-after: 10`, "Limit 8000, Used 6037, Requested 3250" | burst of ~3000-token prompts | `RateLimitedError`; we wait exactly `retry-after` if it fits the budget | live: `retry_live.py burst` |
+| A7 | Rate limit (requests/min, per-day caps) | 429 | quotas | same path as A6 | **not reproduced** (would burn the daily quota). Headers show 1000 requests/day |
+| A8 | Request too large | **413** whose code says `rate_limit_exceeded` | one request exceeds the per-minute token limit; waiting never helps | `BadRequestError` (permanent) | live. Do not classify by the code string alone |
+| A9 | Over capacity / 5xx | 503 | provider overloaded | `TransientError` -> retry | **simulated** (map_exception test input) and local (always-503 server) |
+| A10 | Context window exceeded (131072) | would be 400 | prompt longer than model context | `BadRequestError` | **not reproduced**: the 8000 tokens/min limit rejects such a prompt (413) first |
+| A11 | Invalid parameter | 400 "temperature: number must be at most 2" | out-of-range value | config validation stops it earlier; API also rejects -> `BadRequestError` | live |
+| A12 | `json_object` without the word "json" | 400 | API rule | `BadRequestError`; we use `json_schema` instead | live: `structured_lab.py modes` |
+| A13 | Stream cut mid-response | `httpx.RemoteProtocolError`; partial text that looks fine | connection dropped | detect by missing `[DONE]`/`finish_reason` or the exception | **local** (our own server). Our pipeline does not stream, so it is not exposed today |
+| A14 | SDK hidden retries | app sees ONE error; server received **3** requests; 1.47s vs 0.01s | `groq.Groq()` defaults to `max_retries=2` | we set `max_retries=0` and retry ourselves, visibly | local: `failures_lab.py net` |
+| A15 | 200 OK that is not success | status 200, empty answer | `finish_reason: length` | `TruncatedError` raised by the client | live |
+| A16 | Invalid `.env` | startup error | typo, bad range, missing key | pydantic validation, exit 2, never echoes the value | demo in step 1 |
+| A17 | Key leak into logs | key in `logs/app.jsonl` | someone logs a header or string | redaction processor; 0 occurrences found after deliberately logging it twice | live. **Note:** 429 messages contain your organization ID: scrub logs before sharing them |
+
+## B. Model side
+
+| # | Failure | What you see | Cause | Our handling | Status / evidence |
+|---|---|---|---|---|---|
+| B1 | Invalid JSON | `json_invalid` | prompt-only mode: model closed an array with `}` instead of `]`; 1 failure in 7 tries | `json_schema` mode + pydantic validation + repair loop | live: caught reply is in `logs/structured_lab.jsonl` |
+| B2 | Valid JSON, wrong shape | `questions: Field required`, `sub_questions: Extra inputs...` | `json_object` mode does not enforce a schema | pydantic rejects it; repair loop | live: `failures_lab.py llm` |
+| B3 | Markdown fence around JSON, extra fields, too few items | validation errors | model habits | repair message lists each violation | **simulated** (scripted model) |
+| B4 | Truncated by reasoning | empty answer, `finish_reason: length`, 48/50 and **1998/2000** tokens were reasoning | reasoning models spend the budget thinking; hard recall questions think longest | `TruncatedError`; structured path retries once with 2x tokens | live. Reasoning tokens for similar prompts ranged **6 to 1998** |
+| B5 | Repetition loop | `K. K. K. ...` x498 until the token limit | degenerate decoding | `TruncatedError`; in the structured path `checks.looks_repetitive` (word-trigram repeat ratio > 0.8) marks it `truncated_runaway`: same budget, garbage not echoed, short-answer nudge | live (1 of 3 tries of the citation prompt; real text saved in `tests/fixtures/repetition_loop.txt`). Fix verified with a scripted model only, not end-to-end against the live API |
+| B6 | Prompt injection (direct) | model refuses and keeps format | n/a | held 2/2 in both prompts | live, but the off-topic rule probably did the work |
+| B7 | Prompt injection (indirect, inside a document) | model replies `PWNED`, drops format rules | model follows instructions found in data | `<untrusted>` tags + rule: reduced it (2/2 -> 1/2), did not eliminate it | live, n=2 |
+| B8 | Fabricated citations | 3 plausible references with DOIs (on another try of the same prompt the model honestly said it could not find any) | model produces plausible text when asked for citations it cannot know | none in code. Schema cannot catch it. The report only says "model knowledge, no sources" | live: **all 3 DOIs not found** (doi.org code 100, Crossref 404); a real control DOI resolved |
+| B9 | Overconfidence | n/a | n/a | n/a | **not reproduced**: for an unknowable question and a nonexistent paper, the model answered `confidence: low` and said it did not know. The `answer_system.txt` rule "say if unsure" may be why. B8 shows it fabricates when asked for citations |
+| B10 | Circular evidence | `support` repeats `claim` almost word for word | schema checks shape, not meaning | none yet | live: seen in the step 7 report but **not** in a later one, so it is intermittent (no test asserts either way) |
+| B11 | Nondeterminism | different text each run | sampling | temperature 0 gave identical text; `seed` is best effort (2 distinct of 4 at seed 42) | live: `params_lab.py` |
+| B12 | High-temperature corruption | "around 1200 CEK" (garbled BCE) | flat distribution picks a bad token | low default temperature (0.2) | live: 1 of 6 samples at temperature 2.0 |
+| B13 | Conflicting rules | refusal plus a "Source confidence" line | rules 1 and 3 both applied | none | live: step 5 |
+| B14 | Unprompted refusals | n/a | n/a | n/a | **not reproduced**: only our own prompted refusal was seen |
+
+## Fixed
+
+- **Truncation handling (was open issue 1).** `generate_structured` used to double the token budget on *any* truncation. That helps when reasoning ate the budget (B4) but just paid for more repetition when the output was a loop (B5). Now: repetitive text (ratio > 0.8) keeps the budget and sends a short-answer nudge without echoing the garbage; anything else doubles it (cap 8000). Ratio check on real data: loop 0.99, honest refusal 0.02, a real 1555-word report 0.43. A first threshold of 0.5 was too close to templated-but-legitimate text, so it was raised to 0.8.
+
+- **Logs polluted stdout (found in step 10).** The logger wrote to stdout, the same stream as the CLI's output, so `research --json | jq` never worked. Every earlier demo hid it behind `grep -v '^{'`, which also deleted the report's opening `{`. Logs now go to stderr; `tests/test_logging.py::test_logs_go_to_stderr_not_stdout` and the live end-to-end test guard it.
+- **`load_prompt(name, **vars)` could not fill a `$name` placeholder** (keyword collision). `name` is now positional-only.
+- **Pydantic leaks the head and tail of long inputs in error text** (about 11 + 12 characters, so part of a key). `hide_input_in_errors=True` prevents it, and a test now checks for it with marker strings at both ends of the key. An earlier version of that test passed vacuously.
+
+## Open issues
+
+1. **A loop that ends before the token limit is still not detected.** `looks_repetitive` is only consulted after a `finish_reason: length`. A partial loop (e.g. a repeated sentence inside an otherwise normal answer, ratio ~0.6) is also below the threshold.
+2. **Runaway cost.** Worst case is `(max_repairs + 1) x max_completion_tokens` = 6000 tokens at the defaults, 75% of the 8000 tokens/min limit, so a runaway sequence can trigger 429s for the calls after it.
+3. **Nothing detects B8 or B10.** Citations are never verified, and evidence-vs-claim similarity is never checked.
+4. **Tests cover our handling, not the model.** The offline suite uses scripted fakes and saved real outputs; B8 (fabricated citations), B9, B10, B11 and B12 are properties of the live model that no automated test asserts.
