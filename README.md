@@ -26,7 +26,7 @@ Nine invariants define success (full table in [`blueprint.md`](blueprint.md) sec
 | 0 | What NVIDIA and Tavily really do; model bake-off | done (`docs/NVIDIA_NOTES.md`) |
 | A | Swap Groq for NVIDIA Nemotron; shared error taxonomy | done |
 | B | Tavily search and hostile-URL-safe fetching | done |
-| C | Extraction and chunking | next |
+| C | Extraction and chunking | done |
 | D | Ranking and sufficiency gate | planned |
 | E | Calibrate thresholds on a golden set | planned |
 | F | Grounded answers and verifier | planned |
@@ -42,9 +42,11 @@ Nine invariants define success (full table in [`blueprint.md`](blueprint.md) sec
 - **Structured output** using the API's `json_schema` mode plus our own pydantic validation, with truncation handled by cause (a repetition loop does not get more tokens; a thinking model does).
 - **Web search** (`web/search.py`): Tavily, with full page text as a fallback source for sites that block us.
 - **Safe fetching** (`web/fetch.py`): treats every URL as hostile. No IP-literal hosts in any spelling, only ports 80/443, every DNS answer checked and the connection pinned to the checked address (so DNS rebinding fails), redirects re-checked per hop, decoded-size and time caps, content-type sniffing, robots.txt obeyed.
+- **Extraction** (`web/extract.py`, `web/pdf.py`): turns a page into clean text. Hidden elements, zero-width and bidirectional characters are removed (they are how a page talks to a model unseen); reference lists, "related articles" and comment sections are dropped; challenge screens, paywalls and link-only pages are refused with a reason. PDFs are read in a child process with an empty environment, a time limit and a memory limit. Our own fetch and the search provider's page text are both cleaned and the better one is kept.
+- **Chunking** (`web/chunk.py`): cuts the text into passages of about 120 to 180 words that never cross a heading. Every passage is an exact slice of the stored text, so a quote can always be checked against it.
 - **URL helpers** (`web/urls.py`): canonicalisation, dedupe keys, registrable domains, secret-redacting URLs.
 - **Structured JSON logs** with a per-run request ID; keys are redacted by name and by shape (`nvapi-`, `tvly-`).
-- **703 offline tests** (no key, no network, about three seconds), checked by deliberate breakage: 27 mutations on the original code, 25 more for the NVIDIA client, 50 more for search and fetch.
+- **953 offline tests** (no key, no network, about six seconds), checked by deliberate breakage: 27 mutations on the original code, 25 more for the NVIDIA client, 50 more for search and fetch, 71 more for extraction and chunking.
 - **Labs** and a **failure catalog** from the first project, plus new observations of the NVIDIA API.
 
 ## Quick start
@@ -126,6 +128,8 @@ src/research_assistant/
     search.py                Tavily behind a SearchProvider protocol
     fetch.py                 SSRF-guarded fetcher
     urls.py                  canonical URLs, domains, redaction
+    extract.py  pdf.py       page or PDF -> one clean document (or a reason there is none)
+    chunk.py                 document -> passages, each an exact slice
   prompts/*.txt              system prompts as plain files
 tests/                       offline suite, live tests, real-output fixtures
 labs/                        standalone experiments
