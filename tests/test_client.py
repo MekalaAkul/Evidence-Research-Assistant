@@ -68,3 +68,37 @@ def test_connection_error_logged_as_transient(settings, logs):
 def test_real_sdk_is_built_with_hidden_retries_disabled(settings):
     """Regression for failure A14: groq.Groq() defaults to max_retries=2, hiding failures and tripling requests."""
     assert GroqClient(settings).sdk.max_retries == 0
+
+
+@pytest.mark.parametrize("breakage", ["no_choices", "choices_none", "no_message"])
+def test_200_ok_without_a_usable_choice_is_our_error_not_a_crash(settings, breakage):
+    raw = raw_response()
+    resp = raw.parse()
+    if breakage == "no_message":
+        resp.choices[0].message = None
+    else:
+        resp.choices = [] if breakage == "no_choices" else None
+    with pytest.raises(E.EmptyOutputError):
+        GroqClient(settings, sdk=FakeSDK([raw])).chat(MSGS)
+
+
+def test_missing_usage_does_not_discard_a_good_answer(settings):
+    raw = raw_response("Blue.")
+    raw.parse().usage = None
+    r = GroqClient(settings, sdk=FakeSDK([raw])).chat(MSGS)
+    assert r.text == "Blue." and (r.prompt_tokens, r.completion_tokens, r.reasoning_tokens) == (0, 0, 0)
+
+
+def test_result_records_which_attempt_succeeded(settings):
+    assert GroqClient(settings, sdk=FakeSDK([raw_response()])).chat(MSGS, attempt=3).attempts == 3
+
+
+def test_deadline_shortens_the_request_timeout_and_is_not_sent_to_the_api(settings):
+    import time
+    sdk = FakeSDK([raw_response(), raw_response(), raw_response()])
+    c = GroqClient(settings, sdk=sdk)
+    c.chat_retrying(MSGS, deadline=time.monotonic() + 5)
+    c.chat_retrying(MSGS, deadline=time.monotonic() + 500)
+    c.chat_retrying(MSGS)
+    assert 1.0 <= sdk.calls[0]["timeout"] <= 5 and sdk.calls[1]["timeout"] == settings.timeout_s
+    assert "timeout" not in sdk.calls[2] and all("deadline" not in k for k in sdk.calls)

@@ -28,6 +28,7 @@ class LLMResult:
     latency_s: float
     request_id: str | None
     ratelimit: dict = field(default_factory=dict)
+    attempts: int = 1  # which transport attempt produced this result
 
 
 def parse_duration(s: str | None) -> float | None:
@@ -117,18 +118,21 @@ class GroqClient:
             raise mapped from exc
 
         latency = round(time.perf_counter() - t0, 3)
-        choice = resp.choices[0]
+        # A 200 can arrive with no choices or no usage. No choices -> blank text -> EmptyOutputError below.
+        choice = resp.choices[0] if resp.choices else None
+        message = getattr(choice, "message", None)
         details = getattr(resp.usage, "completion_tokens_details", None)
         result = LLMResult(
-            text=choice.message.content or "",
-            reasoning=getattr(choice.message, "reasoning", None),
-            finish_reason=choice.finish_reason,
-            prompt_tokens=resp.usage.prompt_tokens,
-            completion_tokens=resp.usage.completion_tokens,
+            text=getattr(message, "content", None) or "",
+            reasoning=getattr(message, "reasoning", None),
+            finish_reason=getattr(choice, "finish_reason", None) or "no_choices",
+            prompt_tokens=getattr(resp.usage, "prompt_tokens", 0) or 0,
+            completion_tokens=getattr(resp.usage, "completion_tokens", 0) or 0,
             reasoning_tokens=getattr(details, "reasoning_tokens", 0) or 0,
             latency_s=latency,
             request_id=raw.headers.get("x-request-id"),
             ratelimit={k: v for k, v in raw.headers.items() if k.startswith("x-ratelimit")},
+            attempts=attempt,
         )
         log.info("llm_response", attempt=attempt, latency_s=latency, finish_reason=result.finish_reason,
                  prompt_tokens=result.prompt_tokens, completion_tokens=result.completion_tokens,
@@ -151,6 +155,12 @@ class GroqClient:
                                      result=result, request_id=result.request_id)
         return result
 
-    def chat_retrying(self, messages: list[dict], **overrides) -> LLMResult:
-        """chat() wrapped in the bounded retry policy. This is what the pipeline will call."""
-        return retry_call(lambda attempt: self.chat(messages, attempt=attempt, **overrides), self.s)
+    def chat_retrying(self, messages: list[dict], *, deadline: float | None = None, **overrides) -> LLMResult:
+        """chat() wrapped in the bounded retry policy. This is what the pipeline will call.
+        `deadline` is a time.monotonic() value: no retry wait goes past it, and each attempt's timeout is cut to fit."""
+        def attempt_once(attempt: int) -> LLMResult:
+            ov = dict(overrides)
+            if deadline is not None:
+                ov["timeout"] = min(self.s.timeout_s, max(1.0, deadline - time.monotonic()))
+            return self.chat(messages, attempt=attempt, **ov)
+        return retry_call(attempt_once, self.s, deadline=deadline)

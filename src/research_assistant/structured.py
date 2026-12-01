@@ -67,7 +67,8 @@ def generate_structured(llm, settings: Settings, messages: list[dict], model_cls
                 kind, problems = "truncated_runaway", ["output was cut off while repeating itself"]
             else:  # empty text (reasoning ate the budget) or long-but-sane text: more room can help
                 kind, problems = "truncated", [e.message]
-                ov["max_completion_tokens"] = min(ov["max_completion_tokens"] * 2, MAX_TOKEN_CEILING)
+                ov["max_completion_tokens"] = max(
+                    ov["max_completion_tokens"], min(ov["max_completion_tokens"] * 2, MAX_TOKEN_CEILING))  # never shrink
         except ModelOutputError as e:
             kind, problems = "api_rejected_output", [e.message]
             bad_text = getattr(e, "failed_generation", None) or (e.result.text if e.result else "")
@@ -84,8 +85,8 @@ def generate_structured(llm, settings: Settings, messages: list[dict], model_cls
                             "itself. Reply again with ONLY a SHORT, complete JSON object that satisfies the schema. "
                             "Do not repeat yourself."}]
         elif kind != "truncated":  # plain truncation has no usable text to show the model; just retry bigger
-            msgs = msgs + [
-                {"role": "assistant", "content": bad_text},
+            shown = [{"role": "assistant", "content": bad_text}] if bad_text.strip() else []  # nothing to show if blank
+            msgs = msgs + shown + [
                 {"role": "user", "content": "Your previous reply was invalid:\n- " + "\n- ".join(problems[:8])
                  + "\nReply again with ONLY corrected JSON that satisfies the schema."},
             ]

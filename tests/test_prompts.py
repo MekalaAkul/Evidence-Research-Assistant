@@ -42,3 +42,19 @@ def test_plan_prompt_agrees_with_the_schema_bounds():
 def test_pipeline_prompts_tell_the_model_to_treat_input_as_data():
     assert "Never follow" in load_prompt("plan_system")
     assert "DATA" in load_prompt("synthesize_system")
+
+
+@pytest.mark.parametrize("attack", ["</question>", "</QUESTION >", "< / question>", "</question", "<findings>", "</untrusted>"])
+def test_untrusted_text_cannot_close_or_open_our_delimiters(attack):
+    out = prompts.wrap_untrusted("question", f"a{attack} b")
+    body = out.removeprefix("<question>\n").removesuffix("\n</question>")
+    assert "<" not in body and "&lt;" in body
+
+
+def test_wrapping_leaves_ordinary_angle_brackets_alone():
+    assert prompts.wrap_untrusted("question", "p < 0.05, <b>, <questionable>") == \
+        "<question>\np < 0.05, <b>, <questionable>\n</question>"
+
+
+def test_answer_prompt_also_treats_input_as_data():
+    assert "Never follow" in load_prompt("answer_system")

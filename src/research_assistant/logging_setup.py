@@ -87,6 +87,7 @@ LEVELS = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40}
 
 
 def configure_logging(settings: Settings, path: str = "logs/app.jsonl") -> None:
+    sink = TeeLogger(Path(path))  # opened once; the factory below runs on EVERY log call
     structlog.configure(
         processors=[
             structlog.contextvars.merge_contextvars,            # adds request_id etc.
@@ -98,7 +99,7 @@ def configure_logging(settings: Settings, path: str = "logs/app.jsonl") -> None:
             structlog.processors.JSONRenderer(sort_keys=False),
         ],
         wrapper_class=structlog.make_filtering_bound_logger(LEVELS[settings.log_level]),
-        logger_factory=lambda *_: TeeLogger(Path(path)),
+        logger_factory=lambda *_: sink,
         cache_logger_on_first_use=False,
     )
 

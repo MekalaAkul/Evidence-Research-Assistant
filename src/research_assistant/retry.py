@@ -33,6 +33,7 @@ def retry_call(
     fn: Callable[[int], T],
     settings: Settings,
     *,
+    deadline: float | None = None,  # same time base as clock(); caps waits across the whole run
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     rng: Callable[[], float] = random.random,
@@ -59,6 +60,8 @@ def retry_call(
 
             elapsed = clock() - start
             remaining = settings.max_total_retry_s - elapsed
+            if deadline is not None:
+                remaining = min(remaining, deadline - clock())
             if delay > remaining:
                 log.warning("retry_giveup", reason="budget_exhausted", attempt=attempt, wanted_delay_s=round(delay, 2),
                             budget_remaining_s=round(max(remaining, 0), 2), error_type=type(e).__name__)

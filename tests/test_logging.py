@@ -117,3 +117,13 @@ def test_a_long_traceback_keeps_its_final_error_line_and_is_still_redacted(tmp_p
     assert len(exc) > 500                                   # genuinely long, so truncation would have cut it
     assert "RuntimeError: the real error" in exc and "...[+" not in exc
     assert KEY not in exc and KEY not in path.read_text()
+
+
+def test_the_log_file_is_opened_once_not_per_line(tmp_path, monkeypatch):
+    from research_assistant import logging_setup
+    opened, real = [], logging_setup.TeeLogger.__init__
+    monkeypatch.setattr(logging_setup.TeeLogger, "__init__", lambda self, p: opened.append(p) or real(self, p))
+    path, log = setup(tmp_path)
+    for _ in range(5):
+        log.info("hi")
+    assert len(opened) == 1 and len(read(path)) == 5

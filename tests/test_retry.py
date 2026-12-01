@@ -100,3 +100,15 @@ def test_every_retry_is_logged(settings, logs):
     ev = logs.events("retry_scheduled")
     assert [(e["failed_attempt"], e["next_attempt"]) for e in ev] == [(1, 2), (2, 3)]
     assert all(e["error_type"] == "TransientError" and e["delay_s"] >= 0 for e in ev)
+
+
+def test_run_deadline_stops_a_wait_that_would_cross_it(settings, logs):
+    ft, calls = FakeTime(), []
+
+    def fn(attempt):
+        calls.append(attempt)
+        raise RateLimitedError("slow", retry_after=10.0)
+    with pytest.raises(RateLimitedError):
+        retry_call(fn, settings, deadline=15.0, sleep=ft.sleep, clock=ft.clock)
+    assert calls == [1, 2] and ft.slept == [10.0]        # second 10s wait would end at t=20, past 15
+    assert logs.events("retry_giveup")[0]["reason"] == "budget_exhausted"

@@ -112,3 +112,9 @@ def test_exit_invalid_prints_only_field_and_message_never_the_input(capsys):
         exit_invalid(e.value)
     err = capsys.readouterr().err
     assert ex.value.code == 2 and "GROQ_API_KEY" in err and "HEADMARK" not in err and "TAILMARK" not in err
+
+
+@pytest.mark.parametrize("value", [0, -1, 3601])
+def test_run_limit_is_bounded(value):
+    with pytest.raises(ValidationError):
+        make_settings(max_run_s=value)

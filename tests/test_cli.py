@@ -4,7 +4,7 @@ import pytest
 
 from research_assistant import cli
 from research_assistant.errors import AuthError, TransientError
-from research_assistant.pipeline import PipelineError, RunResult, StageStats
+from research_assistant.pipeline import InvalidQuestionError, PipelineError, RunResult, StageStats
 from research_assistant.schemas import ResearchReport
 from research_assistant.structured import StructuredOutputError
 from helpers import GOOD_REPORT, make_settings
@@ -60,7 +60,8 @@ def test_missing_question_exits_2(patched):
 
 
 @pytest.mark.parametrize("exc,code", [
-    (PipelineError("question must be 1-1000 characters (got 0)", "r1"), 2),
+    (InvalidQuestionError("question must be 1-1000 characters (got 0)", "r1"), 2),
+    (PipelineError("the word characters must not decide the exit code", "r1"), 4),
     (PipelineError("3 of 4 sub-questions failed; aborting", "r1"), 4),
     (StructuredOutputError("no valid report", history=[]), 4),
     (AuthError("Invalid API Key", status=401), 3),
@@ -82,3 +83,11 @@ def test_error_message_names_the_exception_type(monkeypatch, capsys):
     monkeypatch.setattr(cli, "run_research", lambda q, s: (_ for _ in ()).throw(AuthError("Invalid API Key", status=401)))
     cli.main(["Why?"])
     assert "AuthError" in capsys.readouterr().err
+
+
+def test_summary_warns_when_token_totals_are_a_lower_bound(patched, monkeypatch, capsys):
+    r = fake_result()
+    r.stats["plan"].unmetered_calls = 2
+    monkeypatch.setattr(cli, "run_research", lambda q, s: r)
+    assert cli.main(["Why?"]) == 0
+    assert "2 call(s) reported no usage" in capsys.readouterr().err

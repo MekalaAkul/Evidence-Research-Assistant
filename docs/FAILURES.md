@@ -16,7 +16,8 @@ Observed on `openai/gpt-oss-20b`, Groq free tier, November 2026. Sample sizes ar
 | A4 | Bad or missing API key | 401 `invalid_api_key` | wrong key | `AuthError`, never retried | live |
 | A5 | Model retired or misspelled | 404 `model_not_found` | `llama-3.1-8b-instant` no longer exists; typos | `ModelNotFoundError`, never retried | live: `raw_http.py --model ...` |
 | A6 | Rate limit (tokens/min) | 429, `retry-after: 10`, "Limit 8000, Used 6037, Requested 3250" | burst of ~3000-token prompts | `RateLimitedError`; we wait exactly `retry-after` if it fits the budget | live: `retry_live.py burst` |
-| A7 | Rate limit (requests/min, per-day caps) | 429 | quotas | same path as A6 | **not reproduced** (would burn the daily quota). Headers show 1000 requests/day |
+| A7a | Rate limit (requests/min) | 429 "on requests per minute (RPM): Limit 30, Used 30, Requested 1", `retry-after: 2` on the ones sampled | more than 30 calls in a minute (the sampling loops in the parameter lab) | same path as A6 | live: 25 such 429s in `logs/params_lab.jsonl` |
+| A7b | Rate limit (per-day caps) | 429 | quotas | same path as A6 | **not reproduced** (would burn the daily quota). Headers show 1000 requests/day |
 | A8 | Request too large | **413** whose code says `rate_limit_exceeded` | one request exceeds the per-minute token limit; waiting never helps | `BadRequestError` (permanent) | live. Do not classify by the code string alone |
 | A9 | Over capacity / 5xx | 503 | provider overloaded | `TransientError` -> retry | **simulated** (map_exception test input) and local (always-503 server) |
 | A10 | Context window exceeded (131072) | would be 400 | prompt longer than model context | `BadRequestError` | **not reproduced**: the 8000 tokens/min limit rejects such a prompt (413) first |
@@ -55,9 +56,22 @@ Observed on `openai/gpt-oss-20b`, Groq free tier, November 2026. Sample sizes ar
 - **`load_prompt(name, **vars)` could not fill a `$name` placeholder** (keyword collision). `name` is now positional-only.
 - **Pydantic leaks the head and tail of long inputs in error text** (about 11 + 12 characters, so part of a key). `hide_input_in_errors=True` prevents it, and a test now checks for it with marker strings at both ends of the key. An earlier version of that test passed vacuously.
 
+## Fixed in the repair pass (November 30, 2026)
+
+Found by reading the code; each has an offline regression test. **None was checked against the live API.**
+
+- **Delimiter breakout (prompt injection).** Untrusted text could contain `</question>` and leave its block early. `prompts.wrap_untrusted` now turns `<` into `&lt;` where it would start one of our own tags (`question`, `findings`, `untrusted`); ordinary `<` is untouched. The answer prompt also lacked the "treat this as data" rule and now has it. This stops delimiter breakout only; instructions phrased inside the data (B7) still work.
+- **Truncation could shrink the budget.** Doubling was `min(2x, 8000)`, so a 16000 budget became 8000. It is now never lower than the current budget.
+- **Blank assistant message in a repair.** After an empty reply the repair prompt included an empty assistant turn; it is now left out.
+- **200 OK with no `choices` or no `usage`** raised a raw `IndexError`/`AttributeError`. No usable choice now becomes `EmptyOutputError` (and goes through repair); missing usage counts as 0 tokens and the answer is kept.
+- **Exit code 2 depended on the word "characters"** in the error text. Bad questions now raise `InvalidQuestionError`, and the CLI checks the type.
+- **The log file was reopened for every line.** One sink is created per `configure_logging` call.
+- **Call and token counts ran low.** Stage stats now count HTTP `attempts` including retries, and `unmetered_calls` for output Groq rejected without usage; the CLI notes when totals are a lower bound. Tokens used by requests that timed out are still unknown.
+- **No overall run deadline.** New `MAX_RUN_S` (default 300). The run aborts with `RunDeadlineError` (exit 4) once it is past, retry waits never cross it, and each request's timeout is cut to the time left. It is checked between calls and httpx timeouts apply per phase, so a slow request can overrun it a little; no partial report is published. Aborts for too many failed sub-questions are now also logged as `pipeline_failed`.
+
 ## Open issues
 
 1. **A loop that ends before the token limit is still not detected.** `looks_repetitive` is only consulted after a `finish_reason: length`. A partial loop (e.g. a repeated sentence inside an otherwise normal answer, ratio ~0.6) is also below the threshold.
-2. **Runaway cost.** Worst case is `(max_repairs + 1) x max_completion_tokens` = 6000 tokens at the defaults, 75% of the 8000 tokens/min limit, so a runaway sequence can trigger 429s for the calls after it.
+2. **Runaway cost.** Worst case is `(max_repairs + 1) x max_completion_tokens` = 6000 tokens at the defaults, 75% of the 8000 tokens/min limit, so a runaway sequence can trigger 429s for the calls after it. The run as a whole is now also bounded in time by `MAX_RUN_S`, but not in tokens.
 3. **Nothing detects B8 or B10.** Citations are never verified, and evidence-vs-claim similarity is never checked.
 4. **Tests cover our handling, not the model.** The offline suite uses scripted fakes and saved real outputs; B8 (fabricated citations), B9, B10, B11 and B12 are properties of the live model that no automated test asserts.

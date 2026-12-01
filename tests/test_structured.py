@@ -152,3 +152,16 @@ def test_caller_messages_are_not_mutated():
     msgs = [{"role": "user", "content": "Topic"}]
     generate_structured(ScriptedLLM(["nope", GOOD]), make_settings(), msgs, SubQuestions)
     assert msgs == [{"role": "user", "content": "Topic"}]
+
+
+def test_doubling_never_shrinks_a_budget_already_above_the_ceiling():
+    llm, _ = gen([trunc(""), trunc(""), GOOD], max_completion_tokens=16000)
+    assert budgets(llm) == [16000, 16000, 16000]
+
+
+def test_blank_reply_is_repaired_without_a_blank_assistant_message():
+    from research_assistant.errors import EmptyOutputError
+    from helpers import make_result
+    llm, out = gen([EmptyOutputError("no text", result=make_result("  ")), GOOD])
+    sent = llm.calls[1]["messages"]
+    assert out and [m["role"] for m in sent] == ["user", "user"] and "no text" in sent[1]["content"]

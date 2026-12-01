@@ -7,7 +7,7 @@ import sys
 from research_assistant.config import get_settings, with_overrides
 from research_assistant.errors import LLMError, ModelOutputError
 from research_assistant.logging_setup import configure_logging
-from research_assistant.pipeline import PipelineError, RunResult, run_research
+from research_assistant.pipeline import InvalidQuestionError, PipelineError, RunResult, run_research
 
 
 def render(r: RunResult) -> str:
@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
         r = run_research(a.question, s)
     except PipelineError as e:
         print(f"error: {e}  (request_id={e.request_id})", file=sys.stderr)
-        return 2 if "characters" in str(e) else 4
+        return 2 if isinstance(e, InvalidQuestionError) else 4
     except ModelOutputError as e:
         print(f"error: the model never produced a valid result: {e.message}", file=sys.stderr)
         return 4
@@ -48,9 +48,11 @@ def main(argv: list[str] | None = None) -> int:
 
     print(json.dumps(r.report.model_dump(), indent=2, ensure_ascii=False) if a.json else render(r))
     t = r.totals()
-    print(f"\n[request_id={r.request_id}  llm_calls={t.calls}  tokens: prompt={t.prompt_tokens} "
+    print(f"\n[request_id={r.request_id}  llm_calls={t.calls} attempts={t.attempts}  tokens: prompt={t.prompt_tokens} "
           f"completion={t.completion_tokens} (reasoning={t.reasoning_tokens})  {r.total_s}s  skipped={len(r.skipped)}]",
           file=sys.stderr)
+    if t.unmetered_calls:
+        print(f"  note: {t.unmetered_calls} call(s) reported no usage; token totals are a lower bound", file=sys.stderr)
     for name, st in r.stats.items():
         print(f"  {name:11} calls={st.calls} tokens={st.prompt_tokens}+{st.completion_tokens} {st.seconds}s", file=sys.stderr)
     return 0

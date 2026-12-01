@@ -8,13 +8,14 @@ Failure policy (decisions you can argue with):
 """
 import time
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from typing import Callable
 
 from research_assistant.config import Settings
 from research_assistant.errors import LLMError, ModelOutputError, PermanentError
 from research_assistant.llm_client import GroqClient
 from research_assistant.logging_setup import get_logger, new_request_id
-from research_assistant.prompts import load_prompt
+from research_assistant.prompts import load_prompt, wrap_untrusted
 from research_assistant.schemas import Answer, ResearchReport, SubQuestions
 from research_assistant.structured import generate_structured
 
@@ -28,6 +29,14 @@ class PipelineError(Exception):
         self.request_id = request_id
 
 
+class InvalidQuestionError(PipelineError):
+    """The question was rejected before any LLM call (CLI exit code 2)."""
+
+
+class RunDeadlineError(PipelineError):
+    """The whole run used up MAX_RUN_S. Not an LLMError, so it can never be 'skipped' like a failed sub-question."""
+
+
 @dataclass
 class StageStats:
     calls: int = 0
@@ -35,13 +44,17 @@ class StageStats:
     completion_tokens: int = 0
     reasoning_tokens: int = 0
     seconds: float = 0.0
+    attempts: int = 0         # HTTP attempts, including transport retries
+    unmetered_calls: int = 0  # output Groq rejected without reporting usage: tokens unknown, totals are a lower bound
 
 
 class Metered:
     """Wraps the LLM client and adds up calls/tokens per pipeline stage (failed calls still cost tokens)."""
 
-    def __init__(self, llm):
+    def __init__(self, llm, deadline: float | None = None, clock: Callable[[], float] = time.monotonic,
+                 request_id: str | None = None):
         self.llm, self.stage, self.stats = llm, "-", defaultdict(StageStats)
+        self.deadline, self.clock, self.request_id = deadline, clock, request_id
 
     def _add(self, res):
         st = self.stats[self.stage]
@@ -50,13 +63,23 @@ class Metered:
         st.reasoning_tokens += res.reasoning_tokens
 
     def chat_retrying(self, messages, **ov):
-        self.stats[self.stage].calls += 1
+        st = self.stats[self.stage]
+        if self.deadline is not None:
+            if self.clock() >= self.deadline:
+                raise RunDeadlineError(f"run exceeded its time limit during stage '{self.stage}'", self.request_id)
+            ov["deadline"] = self.deadline
+        st.calls += 1
         try:
             res = self.llm.chat_retrying(messages, **ov)
-        except ModelOutputError as e:
-            if e.result:
-                self._add(e.result)
+        except LLMError as e:
+            st.attempts += e.attempts
+            if isinstance(e, ModelOutputError):
+                if e.result:
+                    self._add(e.result)
+                else:
+                    st.unmetered_calls += 1
             raise
+        st.attempts += res.attempts
         self._add(res)
         return res
 
@@ -75,20 +98,21 @@ class RunResult:
         for s in self.stats.values():
             t.calls += s.calls; t.prompt_tokens += s.prompt_tokens
             t.completion_tokens += s.completion_tokens; t.reasoning_tokens += s.reasoning_tokens
+            t.attempts += s.attempts; t.unmetered_calls += s.unmetered_calls
         t.seconds = self.total_s
         return t
 
 
 def _user(tag: str, text: str) -> dict:
-    return {"role": "user", "content": f"<{tag}>\n{text}\n</{tag}>"}
+    return {"role": "user", "content": wrap_untrusted(tag, text)}
 
 
-def run_research(question: str, settings: Settings, llm=None) -> RunResult:
+def run_research(question: str, settings: Settings, llm=None, clock: Callable[[], float] = time.monotonic) -> RunResult:
     question = question.strip()
     rid = new_request_id()
     if not (1 <= len(question) <= MAX_QUESTION_CHARS):
-        raise PipelineError(f"question must be 1-{MAX_QUESTION_CHARS} characters (got {len(question)})", rid)
-    m = Metered(llm or GroqClient(settings))
+        raise InvalidQuestionError(f"question must be 1-{MAX_QUESTION_CHARS} characters (got {len(question)})", rid)
+    m = Metered(llm or GroqClient(settings), clock() + settings.max_run_s, clock, rid)
     t_run = time.perf_counter()
     log.info("pipeline_start", question=question, model=settings.model)
 
@@ -131,10 +155,11 @@ def run_research(question: str, settings: Settings, llm=None) -> RunResult:
         findings = "\n\n".join(f"Sub-question: {a.sub_question}\nAnswer: {a.answer}\nConfidence: {a.confidence}" for a in answers)
         report = generate_structured(m, settings, [
             {"role": "system", "content": load_prompt("synthesize_system")},
-            {"role": "user", "content": f"<question>\n{question}\n</question>\n<findings>\n{findings}\n</findings>"}],
+            {"role": "user", "content": wrap_untrusted("question", question) + "\n" + wrap_untrusted("findings", findings)}],
             ResearchReport)
         end("synthesize", t0)
-    except PipelineError:
+    except PipelineError as e:
+        log.error("pipeline_failed", stage=m.stage, error_type=type(e).__name__, message=str(e))
         raise
     except LLMError as e:
         log.error("pipeline_failed", stage=m.stage, error_type=type(e).__name__, message=e.message)

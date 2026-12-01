@@ -1,7 +1,7 @@
 [project]
 name = "research-assistant"
 version = "0.1.0"
-description = "Add your description here"
+description = "Command-line LLM research assistant built on Groq"
 readme = "README.md"
 authors = [
     { name = "MekalaAkul", email = "MekalaAkul123@gmail.com" }

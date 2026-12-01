@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     timeout_s: float = Field(30.0, gt=0, le=300)
     max_attempts: int = Field(4, ge=1, le=10)           # total tries, including the first
     max_total_retry_s: float = Field(60.0, gt=0, le=600)  # wall-clock cap across all retries
+    max_run_s: float = Field(300.0, gt=0, le=3600)  # wall-clock cap for one whole research run
     backoff_base_s: float = Field(1.0, gt=0, le=30)
     # Separate budget from max_attempts: how many times we may send a 'your output was invalid, fix it'
     # message back to the model (step 6). Transport retries and repair retries are different problems.

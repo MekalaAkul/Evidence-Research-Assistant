@@ -22,6 +22,7 @@ step 6 handles it differently (repair prompt / bigger budget).
 
 class LLMError(Exception):
     retryable = False
+    attempts = 1  # transport attempts made; retry_call overwrites it
 
     def __init__(self, message: str, *, status: int | None = None, code: str | None = None,
                  request_id: str | None = None):

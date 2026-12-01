@@ -44,9 +44,9 @@ Flags: `--model`, `--temperature`, `--top-p`, `--seed`, `--max-tokens`, `--json`
 
 The report contains a summary, key findings (each with a claim and support), an overall confidence (`low`/`medium`/`high`), open questions, and caveats. A run prints a short summary to stderr: calls made, tokens used, time taken, and per-stage numbers.
 
-**Exit codes:** `0` success · `2` bad config, flag or question · `3` API failure (bad key, rate limit that outlasted the retry budget, network) · `4` the model never produced a valid report.
+**Exit codes:** `0` success · `2` bad config, flag or question · `3` API failure (bad key, rate limit that outlasted the retry budget, network) · `4` the model never produced a valid report, or the run exceeded `MAX_RUN_S`.
 
-**Free-tier limits:** Groq's free tier is limited to about 8,000 tokens per minute. One run uses roughly 5,000, so back-to-back runs can pause for 10 seconds or more while a rate limit clears. The retry logic handles this and logs it.
+**Free-tier limits:** Groq's free tier is limited to about 8,000 tokens per minute and, on the model we used, 30 requests per minute (both hit while testing). One run uses roughly 5,000, so back-to-back runs can pause for 10 seconds or more while a rate limit clears. The retry logic handles this and logs it.
 
 ## Configuration
 
@@ -58,7 +58,8 @@ Only `GROQ_API_KEY` is required. Everything else is optional and set in `.env` o
 | `MODEL` | `openai/gpt-oss-20b` | Model name; run `uv run python labs/raw_http.py models` to list what your key can use |
 | `TIMEOUT_S` | `30` | Per-request timeout |
 | `MAX_ATTEMPTS` | `4` | Total tries per call, including the first |
-| `MAX_TOTAL_RETRY_S` | `60` | Wall-clock cap across all retries |
+| `MAX_TOTAL_RETRY_S` | `60` | Wall-clock cap across all retries, per LLM call |
+| `MAX_RUN_S` | `300` | Wall-clock cap for a whole run; past it the run aborts (exit code 4) |
 | `BACKOFF_BASE_S` | `1.0` | Base for exponential backoff |
 | `MAX_REPAIRS` | `2` | Times an invalid reply may be sent back to the model to fix |
 | `TEMPERATURE` | `0.2` | Sampling temperature (0 to 2) |
