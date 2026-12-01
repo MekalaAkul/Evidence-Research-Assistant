@@ -21,8 +21,10 @@ from pydantic import SecretStr
 from research_assistant.config import Settings
 
 MAX_TEXT = 200
-KEY_PATTERN = re.compile(r"gsk_[A-Za-z0-9_\-]{10,}")  # shape of a Groq key
-SENSITIVE_FIELDS = {"api_key", "authorization", "groq_api_key"}
+# Shapes of keys we have used: NVIDIA (nvapi-), Tavily (tvly-), and Groq (gsk_, kept so old logs and pasted text stay safe).
+# Group 1 is the prefix, so a redacted value still shows what kind of key it was.
+SECRET_SHAPES = re.compile(r"(gsk_|nvapi-|tvly-)[A-Za-z0-9_\-]{10,}")
+SENSITIVE_FIELDS = {"api_key", "authorization", "groq_api_key", "nvidia_api_key", "tavily_api_key"}
 
 
 def _walk(value: Any, fn) -> Any:
@@ -38,12 +40,20 @@ def _walk(value: Any, fn) -> Any:
     return value
 
 
+def scrub_secrets(text: str, secrets: list[str]) -> str:
+    """For text that is not going through the logger (error messages shown to the user): exact secrets and key shapes -> ***."""
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "***")
+    return SECRET_SHAPES.sub(lambda m: m.group(1) + "***", text)
+
+
 def make_redactor(exact_secrets: list[str]):
     def redact_str(s: str) -> str:
         for secret in exact_secrets:
             if secret:
                 s = s.replace(secret, "***REDACTED***")
-        return KEY_PATTERN.sub("gsk_***REDACTED***", s)
+        return SECRET_SHAPES.sub(lambda m: m.group(1) + "***REDACTED***", s)
 
     def processor(_logger, _method, event_dict):
         return _walk(event_dict, redact_str)
@@ -94,7 +104,8 @@ def configure_logging(settings: Settings, path: str = "logs/app.jsonl") -> None:
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso", utc=True),
             structlog.processors.format_exc_info,               # exceptions -> text field
-            make_redactor([settings.groq_api_key.get_secret_value()]),  # AFTER everything that adds data
+            make_redactor([settings.nvidia_api_key.get_secret_value(),
+                           settings.tavily_api_key.get_secret_value() if settings.tavily_api_key else ""]),  # AFTER everything that adds data
             make_truncator(settings.log_full_text),
             structlog.processors.JSONRenderer(sort_keys=False),
         ],

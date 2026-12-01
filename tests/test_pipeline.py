@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from research_assistant.errors import AuthError, TransientError
+from research_assistant.errors import AuthError, SearchTransientError, TransientError
 from research_assistant.pipeline import PipelineError, run_research
 from research_assistant.prompts import load_prompt
 from research_assistant.structured import StructuredOutputError
@@ -180,3 +180,20 @@ def test_too_many_failed_sub_questions_is_now_logged_as_pipeline_failed(logs):
     with pytest.raises(PipelineError):
         run_research(Q, make_settings(), llm=llm)
     assert logs.events("pipeline_failed")[0]["error_type"] == "PipelineError"
+
+
+def test_a_search_outage_is_not_swallowed_as_a_failed_sub_question():
+    """SearchError is a ServiceError but not an LLMError, so the 'skip this sub-question' handler must not catch it."""
+    llm = ScriptedLLM([GOOD_SQ, SearchTransientError("search is down")])
+    with pytest.raises(SearchTransientError):
+        run_research(Q, make_settings(), llm=llm)
+    assert len(llm.calls) == 2
+
+
+def test_metered_forwards_the_clients_model_profile():
+    from types import SimpleNamespace
+    from research_assistant.pipeline import Metered
+    llm = ScriptedLLM([])
+    llm.profile = SimpleNamespace(response_format=False)
+    assert Metered(llm).profile is llm.profile
+    assert getattr(Metered(ScriptedLLM([])), "profile", "absent") is None

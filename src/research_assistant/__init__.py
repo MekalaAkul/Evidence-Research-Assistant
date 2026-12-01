@@ -1,1 +1,1 @@
-"""LLM research assistant (Groq)."""
+"""LLM research assistant (NVIDIA Nemotron)."""

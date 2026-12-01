@@ -5,7 +5,7 @@ import json
 import sys
 
 from research_assistant.config import get_settings, with_overrides
-from research_assistant.errors import LLMError, ModelOutputError
+from research_assistant.errors import ModelOutputError, ServiceError
 from research_assistant.logging_setup import configure_logging
 from research_assistant.pipeline import InvalidQuestionError, PipelineError, RunResult, run_research
 
@@ -21,7 +21,7 @@ def render(r: RunResult) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="research", description="LLM research assistant (Groq)")
+    ap = argparse.ArgumentParser(prog="research", description="LLM research assistant (NVIDIA Nemotron)")
     ap.add_argument("question")
     ap.add_argument("--model")
     ap.add_argument("--temperature", type=float)
@@ -42,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     except ModelOutputError as e:
         print(f"error: the model never produced a valid result: {e.message}", file=sys.stderr)
         return 4
-    except LLMError as e:
+    except ServiceError as e:  # the LLM API, and later the search provider or reranker: all exit 3
         print(f"error: {type(e).__name__}: {e.message}", file=sys.stderr)
         return 3
 

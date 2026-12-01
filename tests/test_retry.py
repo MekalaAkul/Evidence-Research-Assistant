@@ -2,7 +2,8 @@ import random
 
 import pytest
 
-from research_assistant.errors import AuthError, ModelOutputError, RateLimitedError, TransientError
+from research_assistant.errors import (AuthError, ModelOutputError, RankerUnavailableError, RateLimitedError, SearchAuthError,
+                                       SearchRateLimitedError, SearchTransientError, TransientError)
 from research_assistant.retry import MAX_DELAY_S, backoff_delay, retry_call
 from helpers import FakeTime, make_settings
 
@@ -112,3 +113,21 @@ def test_run_deadline_stops_a_wait_that_would_cross_it(settings, logs):
         retry_call(fn, settings, deadline=15.0, sleep=ft.sleep, clock=ft.clock)
     assert calls == [1, 2] and ft.slept == [10.0]        # second 10s wait would end at t=20, past 15
     assert logs.events("retry_giveup")[0]["reason"] == "budget_exhausted"
+
+
+def test_search_errors_are_retried_with_the_same_policy(settings):
+    out, calls, ft = run(settings, [SearchTransientError("tavily blip"), SearchRateLimitedError("slow", retry_after=4.0, status=429)])
+    assert out == "OK" and calls == [1, 2, 3] and len(ft.slept) == 2 and ft.slept[1] == 4.0
+
+
+@pytest.mark.parametrize("err", [SearchAuthError("bad key", status=401), RankerUnavailableError("model missing")])
+def test_non_retryable_service_errors_are_raised_immediately(settings, err):
+    out, calls, ft = run(settings, [err])
+    assert out is err and calls == [1] and ft.slept == [] and out.attempts == 1
+
+
+@pytest.mark.parametrize("hint", [-5.0, float("nan"), float("inf")])
+def test_a_nonsense_retry_after_is_ignored_in_favour_of_backoff(settings, logs, hint):
+    out, calls, ft = run(settings, [RateLimitedError("slow", retry_after=hint)])
+    assert out == "OK" and logs.events("retry_scheduled")[0]["delay_source"] == "backoff_jitter"
+    assert 0 <= ft.slept[0] <= 1.0

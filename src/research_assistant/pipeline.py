@@ -13,7 +13,7 @@ from typing import Callable
 
 from research_assistant.config import Settings
 from research_assistant.errors import LLMError, ModelOutputError, PermanentError
-from research_assistant.llm_client import GroqClient
+from research_assistant.llm_client import NvidiaClient
 from research_assistant.logging_setup import get_logger, new_request_id
 from research_assistant.prompts import load_prompt, wrap_untrusted
 from research_assistant.schemas import Answer, ResearchReport, SubQuestions
@@ -45,7 +45,7 @@ class StageStats:
     reasoning_tokens: int = 0
     seconds: float = 0.0
     attempts: int = 0         # HTTP attempts, including transport retries
-    unmetered_calls: int = 0  # output Groq rejected without reporting usage: tokens unknown, totals are a lower bound
+    unmetered_calls: int = 0  # replies that came back without usage (e.g. a 200 that was not JSON): tokens unknown, totals are a lower bound
 
 
 class Metered:
@@ -55,6 +55,11 @@ class Metered:
                  request_id: str | None = None):
         self.llm, self.stage, self.stats = llm, "-", defaultdict(StageStats)
         self.deadline, self.clock, self.request_id = deadline, clock, request_id
+
+    @property
+    def profile(self):
+        """The wrapped client's model profile, so generate_structured can pick schema mode or prompt mode. None if it has none."""
+        return getattr(self.llm, "profile", None)
 
     def _add(self, res):
         st = self.stats[self.stage]
@@ -112,7 +117,7 @@ def run_research(question: str, settings: Settings, llm=None, clock: Callable[[]
     rid = new_request_id()
     if not (1 <= len(question) <= MAX_QUESTION_CHARS):
         raise InvalidQuestionError(f"question must be 1-{MAX_QUESTION_CHARS} characters (got {len(question)})", rid)
-    m = Metered(llm or GroqClient(settings), clock() + settings.max_run_s, clock, rid)
+    m = Metered(llm or NvidiaClient(settings), clock() + settings.max_run_s, clock, rid)
     t_run = time.perf_counter()
     log.info("pipeline_start", question=question, model=settings.model)
 

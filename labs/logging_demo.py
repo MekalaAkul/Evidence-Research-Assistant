@@ -1,4 +1,4 @@
-"""Step 2 demo: make one REAL Groq call and log it the way our client will in step 3.
+"""Step 2 demo: make one REAL NVIDIA call and log it the way our client will in step 3.
 Also deliberately tries to leak the key and to log a huge string, to prove the safety nets work.
 Run: uv run python labs/logging_demo.py
 """
@@ -18,14 +18,14 @@ messages = [
     {"role": "system", "content": "You are a concise research assistant."},
     {"role": "user", "content": "In one sentence, what caused the Bronze Age collapse?"},
 ]
-params = {"temperature": s.temperature, "top_p": s.top_p, "max_completion_tokens": s.max_completion_tokens}
+params = {"temperature": s.temperature, "top_p": s.top_p, "max_tokens": s.max_completion_tokens, "stream": False}
 
 log.info("llm_request", attempt=1, model=s.model, params=params, messages=messages)
 
 t0 = time.perf_counter()
 r = httpx.post(
-    "https://api.groq.com/openai/v1/chat/completions",
-    headers={"Authorization": f"Bearer {s.groq_api_key.get_secret_value()}"},
+    f"{s.nvidia_base_url}/chat/completions",
+    headers={"Authorization": f"Bearer {s.nvidia_api_key.get_secret_value()}"},
     json={"model": s.model, "messages": messages, **params},
     timeout=s.timeout_s,
 )
@@ -37,15 +37,12 @@ log.info(
     attempt=1, status=r.status_code, latency_s=latency, finish_reason=d["choices"][0]["finish_reason"],
     prompt_tokens=u["prompt_tokens"], completion_tokens=u["completion_tokens"],
     reasoning_tokens=u["completion_tokens_details"]["reasoning_tokens"],
-    groq_total_time=u["total_time"], groq_queue_time=u["queue_time"],
-    ratelimit_remaining_tokens=int(r.headers["x-ratelimit-remaining-tokens"]),
-    ratelimit_reset_tokens=r.headers["x-ratelimit-reset-tokens"],
-    groq_request_id=r.headers["x-request-id"],
+    nvidia_request_id=r.headers.get("x-request-id"),   # NVIDIA sends no rate-limit headers (Phase 0)
     answer=d["choices"][0]["message"]["content"],
 )
 
 # --- deliberate mistakes: the safety nets must catch these ---
-log.warning("oops_leak_attempt", headers={"Authorization": f"Bearer {s.groq_api_key.get_secret_value()}"},
-            note=f"debugging, key is {s.groq_api_key.get_secret_value()}")
+log.warning("oops_leak_attempt", headers={"Authorization": f"Bearer {s.nvidia_api_key.get_secret_value()}"},
+            note=f"debugging, key is {s.nvidia_api_key.get_secret_value()}")
 log.info("huge_text", text="lorem ipsum " * 100)
 log.debug("this_is_filtered_at_INFO")

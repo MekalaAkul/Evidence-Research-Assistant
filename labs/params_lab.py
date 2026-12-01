@@ -8,13 +8,13 @@ from difflib import SequenceMatcher
 
 from research_assistant.config import get_settings
 from research_assistant.errors import LLMError, ModelOutputError
-from research_assistant.llm_client import GroqClient
+from research_assistant.llm_client import NvidiaClient
 from research_assistant.logging_setup import configure_logging, new_request_id
 
 S = get_settings()
 configure_logging(S, path="logs/params_lab.jsonl")
 new_request_id()
-C = GroqClient(S)
+C = NvidiaClient(S)
 MSGS = [{"role": "system", "content": "You are a concise research assistant."},
         {"role": "user", "content": "In two sentences, explain why the Bronze Age collapse happened."}]
 
@@ -71,8 +71,8 @@ elif which == "tokens":
         print(f"max_completion_tokens={m:5} finish={getattr(r, 'finish_reason', '?'):7} used={getattr(r, 'completion_tokens', '?'):>4} "
               f"reasoning={getattr(r, 'reasoning_tokens', '?'):>4} answer_chars={len(getattr(r, 'text', '').strip())}")
 elif which == "effort":
-    for e in ("low", "medium", "high"):
+    for e in ("none", "low", "high"):   # the default model (Super VL) lists none/low/high; Ultra lists none/medium/high
         summarize(f"reasoning_effort={e}", sample(N, temperature=0.2, reasoning_effort=e))
 elif which == "models":
-    for m in ("openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"):
+    for m in ("nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3.5-lightning-30b-a3b"):
         summarize(m, sample(2, temperature=0.2, model=m))

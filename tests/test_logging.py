@@ -127,3 +127,37 @@ def test_the_log_file_is_opened_once_not_per_line(tmp_path, monkeypatch):
     for _ in range(5):
         log.info("hi")
     assert len(opened) == 1 and len(read(path)) == 5
+
+
+def test_nvidia_and_tavily_shaped_keys_are_redacted_even_if_they_are_not_ours(tmp_path):
+    path, log = setup(tmp_path)
+    nv, tv = "nvapi-" + "Q" * 40, "tvly-" + "R" * 40
+    log.info("x", text=f"saw {nv} and {tv} in a config")
+    raw = path.read_text()
+    assert nv not in raw and tv not in raw and "nvapi-***REDACTED***" in raw and "tvly-***REDACTED***" in raw
+
+
+def test_the_new_secret_field_names_are_redacted(tmp_path):
+    path, log = setup(tmp_path)
+    log.info("x", nvidia_api_key="plainvalue1", tavily_api_key="plainvalue2", groq_api_key="plainvalue3")
+    line = read(path)[0]
+    assert line["nvidia_api_key"] == line["tavily_api_key"] == line["groq_api_key"] == "***REDACTED***"
+
+
+def test_no_part_of_the_configured_key_survives_in_an_exception(tmp_path):
+    marked = "nvapi-HEADMARK" + "x" * 30 + "TAILMARKxxxx"
+    path, log = setup(tmp_path, nvidia_api_key=marked)
+    try:
+        raise RuntimeError(f"upstream said: key {marked} rejected")
+    except RuntimeError:
+        log.error("boom", exc_info=True)
+    raw = path.read_text()
+    assert "HEADMARK" not in raw and "TAILMARK" not in raw and "RuntimeError" in raw
+
+
+def test_the_configured_tavily_key_is_redacted_even_in_an_unexpected_shape(tmp_path):
+    odd = "TAVILYKEY-HEADMARK" + "x" * 20 + "TAILMARK"      # not tvly-shaped, so only the exact-match rule can catch it
+    path, log = setup(tmp_path, tavily_api_key=odd)
+    log.info("x", text=f"the search key is {odd} ok")
+    raw = path.read_text()
+    assert "HEADMARK" not in raw and "TAILMARK" not in raw and "***REDACTED***" in raw

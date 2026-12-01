@@ -1,21 +1,19 @@
 """Shared test doubles. Nothing here touches the network."""
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
-import groq
 import httpx
 
 from research_assistant.config import Settings
-from research_assistant.llm_client import LLMResult
+from research_assistant.llm_client import LLMResult, NvidiaClient
 
 FIXTURES = Path(__file__).parent / "fixtures"
-KEY = "gsk_" + "t" * 52
+KEY = "nvapi-" + "t" * 48
 
 
 def make_settings(**kw) -> Settings:
     """Settings that ignore .env and the real environment."""
-    return Settings(_env_file=None, **{"groq_api_key": KEY, **kw})
+    return Settings(_env_file=None, **{"nvidia_api_key": KEY, **kw})
 
 
 def make_result(text="ok", finish="stop", reasoning=5, completion=20, prompt=10) -> LLMResult:
@@ -24,7 +22,7 @@ def make_result(text="ok", finish="stop", reasoning=5, completion=20, prompt=10)
 
 
 class ScriptedLLM:
-    """Stands in for GroqClient in structured/pipeline tests: returns or raises the next scripted item."""
+    """Stands in for NvidiaClient in structured/pipeline tests: returns or raises the next scripted item."""
 
     def __init__(self, script):
         self.script, self.calls = list(script), []
@@ -53,41 +51,61 @@ class FakeTime:
         return self.t
 
 
-def status_error(cls, status, *, code=None, message="boom", headers=None, extra=None):
-    req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
-    resp = httpx.Response(status, headers=headers or {}, request=req)
-    err = {"message": message, **({"code": code} if code else {}), **(extra or {})}
-    return cls(message, response=resp, body={"error": err})
-
-
-def conn_error(timeout=False):
-    req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
-    return groq.APITimeoutError(request=req) if timeout else groq.APIConnectionError(request=req)
-
-
-def raw_response(text="hi", finish="stop", reasoning=3, completion=10, prompt=7, headers=None):
-    msg = SimpleNamespace(content=text, reasoning=None)
-    usage = SimpleNamespace(prompt_tokens=prompt, completion_tokens=completion,
-                            completion_tokens_details=SimpleNamespace(reasoning_tokens=reasoning))
-    resp = SimpleNamespace(choices=[SimpleNamespace(message=msg, finish_reason=finish)], usage=usage)
-    return SimpleNamespace(parse=lambda: resp,
-                           headers=headers or {"x-request-id": "req_1", "x-ratelimit-remaining-tokens": "7000"})
-
-
-class FakeSDK:
-    """Mimics sdk.chat.completions.with_raw_response.create(...)."""
+# ---- a fake HTTP server for client tests: the real client, real httpx, scripted replies ---------------------------
+class FakeServer:
+    """Behind httpx.MockTransport. Each scripted item is an httpx.Response (returned), an Exception (raised, as a
+    transport failure would be) or a callable(request) -> Response. Every request is kept for inspection."""
 
     def __init__(self, script):
-        self.script, self.calls = list(script), []
-        self.chat = SimpleNamespace(completions=SimpleNamespace(
-            with_raw_response=SimpleNamespace(create=self._create)))
+        self.script, self.requests = list(script), []
 
-    def _create(self, **kw):
-        self.calls.append(kw)
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if not self.script:
+            raise AssertionError("FakeServer ran out of scripted responses")
         item = self.script.pop(0)
         if isinstance(item, Exception):
             raise item
-        return item
+        return item(request) if callable(item) else item
+
+    @property
+    def transport(self) -> httpx.MockTransport:
+        return httpx.MockTransport(self)
+
+    @property
+    def bodies(self) -> list[dict]:
+        return [json.loads(r.content) for r in self.requests]
+
+
+def completion(text="hi", finish="stop", reasoning=3, completion_tokens=10, prompt=7, reasoning_text=None) -> dict:
+    """The body of a 200 reply, in the shape observed from integrate.api.nvidia.com in Phase 0."""
+    message = {"role": "assistant", "content": text, "refusal": None}
+    if reasoning_text is not None:
+        message["reasoning_content"] = reasoning_text
+    return {"id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": "m",
+            "choices": [{"index": 0, "message": message, "finish_reason": finish}],
+            "usage": {"prompt_tokens": prompt, "completion_tokens": completion_tokens,
+                      "total_tokens": prompt + completion_tokens,
+                      "completion_tokens_details": {"reasoning_tokens": reasoning}}}
+
+
+def ok(text="hi", headers=None, **kw) -> httpx.Response:
+    return httpx.Response(200, json=completion(text, **kw), headers={"x-request-id": "req_1", **(headers or {})})
+
+
+def http_error(status, *, json_body=None, text=None, headers=None) -> httpx.Response:
+    if text is not None:
+        return httpx.Response(status, content=text.encode(), headers=headers)
+    return httpx.Response(status, json=json_body if json_body is not None else {}, headers=headers)
+
+
+def conn_error(timeout=False) -> Exception:
+    return httpx.ReadTimeout("read timed out") if timeout else httpx.ConnectError("connection refused")
+
+
+def client_for(script, settings=None, **kw) -> tuple[NvidiaClient, FakeServer]:
+    server = FakeServer(script)
+    return NvidiaClient(settings or make_settings(), transport=server.transport, **kw), server
 
 
 # ---- canned valid model outputs -------------------------------------------------------------

@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from research_assistant.config import get_settings
 from research_assistant.errors import LLMError, TruncatedError
-from research_assistant.llm_client import GroqClient, LLMResult
+from research_assistant.llm_client import LLMResult, NvidiaClient
 from research_assistant.logging_setup import configure_logging, new_request_id
 from research_assistant.schemas import ResearchReport, SubQuestions
 from research_assistant.structured import generate_structured, response_format_for, StructuredOutputError
@@ -18,7 +18,7 @@ new_request_id()
 which = sys.argv[1]
 
 if which == "modes":
-    C = GroqClient(S)
+    C = NvidiaClient(S)
     base = [{"role": "system", "content": "Break the user's topic into research sub-questions."},
             {"role": "user", "content": "Topic: coral bleaching"}]
     json_hint = {"role": "system", "content": 'Reply with JSON like {"questions": ["...", "...", "..."]} (3 to 5 questions).'}
@@ -85,7 +85,7 @@ elif which == "repair":
             for h in e.history: print("    ", h)
 
 elif which == "report":
-    C = GroqClient(S)
+    C = NvidiaClient(S)
     msgs = [{"role": "system", "content": "You are a careful research assistant. Write a research report as JSON. "
              "Be honest about uncertainty; list real caveats."},
             {"role": "user", "content": "Research question: Why did the Bronze Age collapse?"}]

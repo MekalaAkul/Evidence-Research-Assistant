@@ -8,7 +8,7 @@ from research_assistant.logging_setup import configure_logging, new_request_id
 
 from helpers import make_settings
 
-ENV_VARS = ["GROQ_API_KEY", "MODEL", "TIMEOUT_S", "MAX_ATTEMPTS", "MAX_TOTAL_RETRY_S", "MAX_RUN_S", "BACKOFF_BASE_S", "MAX_REPAIRS",
+ENV_VARS = ["GROQ_API_KEY", "NVIDIA_API_KEY", "NVIDIA_BASE_URL", "TAVILY_API_KEY", "SEARCH_DEPTH", "SEARCH_RESULTS", "FETCH_TIMEOUT_S", "REASONING_EFFORT", "STRUCTURED_MODE", "LLM_CONCURRENCY", "MODEL", "TIMEOUT_S", "MAX_ATTEMPTS", "MAX_TOTAL_RETRY_S", "MAX_RUN_S", "BACKOFF_BASE_S", "MAX_REPAIRS",
             "TEMPERATURE", "TOP_P", "SEED", "MAX_COMPLETION_TOKENS", "LOG_LEVEL", "LOG_FULL_TEXT"]
 
 
@@ -55,4 +55,4 @@ def live_settings():
     try:
         return Settings()
     except ValidationError:
-        pytest.skip("no usable GROQ_API_KEY in .env")
+        pytest.skip("no usable NVIDIA_API_KEY in .env")

@@ -5,14 +5,14 @@ import sys
 
 from research_assistant.config import get_settings
 from research_assistant.errors import LLMError
-from research_assistant.llm_client import GroqClient
+from research_assistant.llm_client import NvidiaClient
 from research_assistant.logging_setup import configure_logging, new_request_id
 from research_assistant.prompts import load_prompt
 
 S = get_settings()
 configure_logging(S, path="logs/instructions_lab.jsonl")
 new_request_id()
-C = GroqClient(S)
+C = NvidiaClient(S)
 
 
 def ask(messages, **kw):

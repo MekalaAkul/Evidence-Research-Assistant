@@ -3,7 +3,7 @@ import json
 import pytest
 
 from research_assistant import cli
-from research_assistant.errors import AuthError, TransientError
+from research_assistant.errors import AuthError, RankerUnavailableError, SearchAuthError, TransientError
 from research_assistant.pipeline import InvalidQuestionError, PipelineError, RunResult, StageStats
 from research_assistant.schemas import ResearchReport
 from research_assistant.structured import StructuredOutputError
@@ -66,6 +66,8 @@ def test_missing_question_exits_2(patched):
     (StructuredOutputError("no valid report", history=[]), 4),
     (AuthError("Invalid API Key", status=401), 3),
     (TransientError("down"), 3),
+    (SearchAuthError("Tavily rejected the key", status=401), 3),     # not an LLMError, still a service failure
+    (RankerUnavailableError("reranker model not available"), 3),
 ])
 def test_exit_codes(monkeypatch, capsys, exc, code):
     monkeypatch.setattr(cli, "get_settings", lambda: make_settings())

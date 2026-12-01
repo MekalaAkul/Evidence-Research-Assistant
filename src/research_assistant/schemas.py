@@ -1,5 +1,5 @@
 """Step 6: the shapes we demand from the model. Pydantic models double as
-(1) the JSON Schema we send to Groq and (2) the validator we run on what comes back."""
+(1) the JSON Schema we send to the API and (2) the validator we run on what comes back."""
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator

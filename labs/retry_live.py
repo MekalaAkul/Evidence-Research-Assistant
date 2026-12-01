@@ -4,12 +4,11 @@
 import sys
 import time
 
-import groq
 from pydantic import SecretStr
 
 from research_assistant.config import get_settings
 from research_assistant.errors import LLMError
-from research_assistant.llm_client import GroqClient
+from research_assistant.llm_client import NvidiaClient
 from research_assistant.logging_setup import configure_logging, new_request_id
 
 S = get_settings()
@@ -29,18 +28,19 @@ def run(client, msgs, label, **kw):
 
 
 if which == "badkey":
-    c = GroqClient(S.model_copy(update={"groq_api_key": SecretStr("gsk_" + "x" * 52)}))
+    c = NvidiaClient(S.model_copy(update={"nvidia_api_key": SecretStr("nvapi-" + "x" * 48)}))   # NVIDIA answers a bad key with 403
     run(c, [{"role": "user", "content": "hi"}], "retrying, bad key")
 
 elif which == "unreachable":
     s = S.model_copy(update={"max_attempts": 4, "backoff_base_s": 0.5})
-    c = GroqClient(s, sdk=groq.Groq(api_key="gsk_" + "x" * 52, base_url="http://127.0.0.1:9", timeout=2, max_retries=0))
+    # model_copy skips validation, so the https-only rule does not stop this deliberate http://127.0.0.1:9 (nothing listens there)
+    c = NvidiaClient(s.model_copy(update={"nvidia_base_url": "http://127.0.0.1:9", "timeout_s": 2}))
     run(c, [{"role": "user", "content": "hi"}], "retrying, server down")
 
 elif which == "burst":
-    c = GroqClient(S)
+    c = NvidiaClient(S)
     big = [{"role": "user", "content": "hello world " * 1500 + "\nReply with the single word OK."}]
-    print("--- 5 calls back-to-back, NO retries (each ~3000 tokens vs an 8000/min limit) ---")
+    print("--- 5 calls back-to-back, NO retries (each ~3000 tokens; NVIDIA's limits are unpublished and Phase 0 never saw a 429, so this may simply succeed) ---")
     for i in range(5):
         run(c, big, f"plain call {i + 1}", max_completion_tokens=300)
     print("--- same call WITH retries ---")

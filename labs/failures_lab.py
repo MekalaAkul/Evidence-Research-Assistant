@@ -1,4 +1,7 @@
-"""Reproduce failures ON PURPOSE.   uv run python labs/failures_lab.py api | net | llm
+"""LEGACY (Groq): cannot run any more. It builds Groq SDK exception objects and the `groq` package is no longer a dependency.
+Kept for its reasoning until the owner decides whether to delete it or have it rewritten against NvidiaClient.
+
+Reproduce failures ON PURPOSE.   uv run python labs/failures_lab.py api | net | llm
   api  - Groq/API error classes (live where possible, 429/503 simulated)          [step 3]
   net  - DNS failure, SDK hidden retries, stream cut mid-response (local servers) [step 9]
   llm  - model-side: wrong-shape JSON, fabricated citations, overconfidence       [step 9]

@@ -1,4 +1,7 @@
-"""Step 0: talk to Groq with raw HTTP, no SDK.
+"""LEGACY (Groq): still runs while GROQ_API_KEY is in .env, but the project now talks to NVIDIA (see nvidia_probe.py for the
+equivalent raw requests). Kept until the owner decides whether to delete it.
+
+Step 0: talk to Groq with raw HTTP, no SDK.
 
 Everything the `groq` SDK does later is built on exactly this: one HTTPS POST
 with a JSON body. Run:  uv run python labs/raw_http.py [chat|stream|models] [flags]

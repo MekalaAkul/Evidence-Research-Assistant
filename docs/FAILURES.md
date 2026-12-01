@@ -4,7 +4,7 @@ Every entry says what we **actually observed** and how. Status values:
 **live** = reproduced against the real Groq API · **local** = reproduced against a server on this machine ·
 **simulated** = scripted/faked, never seen for real · **not reproduced** = we tried or could not.
 Evidence lives in `logs/*.jsonl` (query with `jq`) and in the `labs/` scripts named in each entry.
-Observed on `openai/gpt-oss-20b`, Groq free tier, November 2026. Sample sizes are small (2-10); read them as "this happens", not "this happens X% of the time".
+**Two eras.** Everything in sections A and B below was observed on `openai/gpt-oss-20b` on the Groq free tier, November 2026, and the 'handling' columns describe the Groq-era code. Since 2026-12-01 the project calls NVIDIA Nemotron; what was observed there, and what changed in the handling, is in the last section ('NVIDIA era') and in `docs/NVIDIA_NOTES.md`. Groq-era observations: Sample sizes are small (2-10); read them as "this happens", not "this happens X% of the time".
 
 ## A. Network and API side
 
@@ -24,7 +24,7 @@ Observed on `openai/gpt-oss-20b`, Groq free tier, November 2026. Sample sizes ar
 | A11 | Invalid parameter | 400 "temperature: number must be at most 2" | out-of-range value | config validation stops it earlier; API also rejects -> `BadRequestError` | live |
 | A12 | `json_object` without the word "json" | 400 | API rule | `BadRequestError`; we use `json_schema` instead | live: `structured_lab.py modes` |
 | A13 | Stream cut mid-response | `httpx.RemoteProtocolError`; partial text that looks fine | connection dropped | detect by missing `[DONE]`/`finish_reason` or the exception | **local** (our own server). Our pipeline does not stream, so it is not exposed today |
-| A14 | SDK hidden retries | app sees ONE error; server received **3** requests; 1.47s vs 0.01s | `groq.Groq()` defaults to `max_retries=2` | we set `max_retries=0` and retry ourselves, visibly | local: `failures_lab.py net` |
+| A14 | SDK hidden retries | app sees ONE error; server received **3** requests; 1.47s vs 0.01s | `groq.Groq()` defaults to `max_retries=2` | we set `max_retries=0` and retry ourselves, visibly | local: `failures_lab.py net` | **NVIDIA era:** no SDK any more; the client is plain `httpx` with no retries, and `test_one_chat_call_is_exactly_one_http_request_even_on_a_5xx` guards it.
 | A15 | 200 OK that is not success | status 200, empty answer | `finish_reason: length` | `TruncatedError` raised by the client | live |
 | A16 | Invalid `.env` | startup error | typo, bad range, missing key | pydantic validation, exit 2, never echoes the value | demo in step 1 |
 | A17 | Key leak into logs | key in `logs/app.jsonl` | someone logs a header or string | redaction processor; 0 occurrences found after deliberately logging it twice | live. **Note:** 429 messages contain your organization ID: scrub logs before sharing them |
@@ -35,7 +35,7 @@ Observed on `openai/gpt-oss-20b`, Groq free tier, November 2026. Sample sizes ar
 |---|---|---|---|---|---|
 | B1 | Invalid JSON | `json_invalid` | prompt-only mode: model closed an array with `}` instead of `]`; 1 failure in 7 tries | `json_schema` mode + pydantic validation + repair loop | live: caught reply is in `logs/structured_lab.jsonl` |
 | B2 | Valid JSON, wrong shape | `questions: Field required`, `sub_questions: Extra inputs...` | `json_object` mode does not enforce a schema | pydantic rejects it; repair loop | live: `failures_lab.py llm` |
-| B3 | Markdown fence around JSON, extra fields, too few items | validation errors | model habits | repair message lists each violation | **simulated** (scripted model) |
+| B3 | Markdown fence around JSON, extra fields, too few items | validation errors | model habits | repair message lists each violation | **simulated** (scripted model) | **NVIDIA era:** a reply wrapped in exactly one markdown fence is now accepted (`extract_json`); prose around JSON, or two fences, is still repaired.
 | B4 | Truncated by reasoning | empty answer, `finish_reason: length`, 48/50 and **1998/2000** tokens were reasoning | reasoning models spend the budget thinking; hard recall questions think longest | `TruncatedError`; structured path retries once with 2x tokens | live. Reasoning tokens for similar prompts ranged **6 to 1998** |
 | B5 | Repetition loop | `K. K. K. ...` x498 until the token limit | degenerate decoding | `TruncatedError`; in the structured path `checks.looks_repetitive` (word-trigram repeat ratio > 0.8) marks it `truncated_runaway`: same budget, garbage not echoed, short-answer nudge | live (1 of 3 tries of the citation prompt; real text saved in `tests/fixtures/repetition_loop.txt`). Fix verified with a scripted model only, not end-to-end against the live API |
 | B6 | Prompt injection (direct) | model refuses and keeps format | n/a | held 2/2 in both prompts | live, but the off-topic rule probably did the work |
@@ -75,3 +75,35 @@ Found by reading the code; each has an offline regression test. **None was check
 2. **Runaway cost.** Worst case is `(max_repairs + 1) x max_completion_tokens` = 6000 tokens at the defaults, 75% of the 8000 tokens/min limit, so a runaway sequence can trigger 429s for the calls after it. The run as a whole is now also bounded in time by `MAX_RUN_S`, but not in tokens.
 3. **Nothing detects B8 or B10.** Citations are never verified, and evidence-vs-claim similarity is never checked.
 4. **Tests cover our handling, not the model.** The offline suite uses scripted fakes and saved real outputs; B8 (fabricated citations), B9, B10, B11 and B12 are properties of the live model that no automated test asserts.
+
+## NVIDIA era (from 2026-12-01)
+
+Observed with `labs/nvidia_probe.py` on `nvidia/nemotron-3.5-super-vl-120b-a12b` and `nvidia/nemotron-3-ultra-550b-a55b`. Same status labels. Details and the raw numbers: `docs/NVIDIA_NOTES.md`.
+
+| # | Failure | What you see | Cause | Our handling | Status / evidence |
+|---|---|---|---|---|---|
+| N1 | Runaway on invisible characters | after one normal item the reply is ~1,950 U+200E/U+200F marks until `max_tokens`; `finish_reason: length`, 70 s | degenerate decoding under a `maxItems` schema (Super VL, once; Ultra did not) | `checks.visible_ratio`: 200+ characters that are under half visible count as a runaway, so the budget is kept (not doubled) and the garbage is not echoed. The old word-trigram check scored it 0.0 because the marks are not whitespace | live (probe). Handling verified with a scripted model and a saved sample (`tests/fixtures/invisible_flood.txt`), not end-to-end |
+| N2 | Docs contradicted by the API | `temperature: 0`, `max_tokens: 1000000` and a 15,012-token rerank pair all accepted though the docs forbid them | NVIDIA's reference pages are stale or loose | our own config enforces the ceilings (`temperature` 0 to 1, `max_completion_tokens` at most 32768) | live |
+| N3 | Bad key is a 403, unknown model a plain-text 404 | `{"status":403,"title":"Forbidden","detail":"Authorization failed"}`, `404 page not found` | different from Groq's 401 and JSON | `map_response`: 401 and 403 both `AuthError`; the message is read from whatever shape the body has | live |
+| N4 | Schema limit met by the letter | `maxItems: 2` honoured by Ultra putting five capitals into one string | schema keywords constrain shape, not meaning | none. A schema is not a content check | live, once |
+| N5 | Correct claim flagged by a strict check | a claim restating "2000 and 2020" cited the sentence with the 1.8 km figure; the years sat in the uncited neighbour | both models do this naturally | planned for Phase F (repair message names the missing number; flagged separately from a wrong number) | live (bake-off case A2, both models); not yet handled in code |
+| N6 | `content: null` with `finish_reason: length` | Super VL at `max_tokens=16`: HTTP 200, no text | the whole budget went on reasoning | `NvidiaClient.chat` treats null as empty and raises `TruncatedError` | live |
+| N7 | Rate limits and 429/202 shapes | not seen: 10 requests, 3 at a time, all 200, no rate-limit headers | unknown | `RateLimitedError` path and `Retry-After` parsing (seconds or HTTP date) exist but are tested only against scripted replies | **not reproduced** |
+
+## Web search and fetching (Phase B, 2026-12-01)
+
+The fetcher was run against twelve real URLs (no search credits spent); the rest is local or scripted. Same status labels.
+
+| # | Failure | What you see | Cause | Our handling | Status / evidence |
+|---|---|---|---|---|---|
+| W1 | Slow drip beats the read timeout | a server sending one byte a second never trips httpx's per-read timeout, and `iter_bytes(65536)` waits for a full 64 KB chunk, so our own wall-clock check never ran | two timeouts that each look sufficient and together are not | iterate per network read (`iter_bytes()`), check the clock after every read | **found by a test** (scripted server); the first version of the code had this hole |
+| W2 | Sites refuse a generic user agent | HTTP 403 from en.wikipedia.org, britannica.com, worldhistory.org (also 403 in Phase 0 with plain httpx) | bot protection; Wikipedia asks for a user agent with contact details | none by design: no disguise, no challenge bypass. Phase C falls back to Tavily's page text for these | live, 2 runs, 3 sites. Nature, arXiv (html and a real 885 KB pdf), docs.python.org (560 KB, via http to https) and example.com were fetched |
+| W3 | DNS rebinding | a name answers with a public address for our check and a private one for the connection | attacker-controlled DNS | resolve once, check every answer, connect to the checked address; no keep-alive | scripted (fake resolver) and with a real httpcore stack over a fake socket; not attempted against real DNS |
+| W4 | A private address hiding among public ones | one name, several answers | same | the whole name is refused if any answer fails the policy | scripted |
+| W5 | Python's `is_global` is not a policy | `224.0.0.1` (multicast) and `64:ff9b::7f00:1` (NAT64 to 127.0.0.1) both count as global | the standard library's definition | `ip_allowed` adds multicast, NAT64, 6to4, Teredo and IPv4-mapped refusals | measured in Phase 0; 60 addresses in the tests |
+| W6 | `urlsplit` silently strips newlines and tabs | `http://example.com/a\nb` parses as `/ab` | CPython security fix in 3.9.5 | control characters are refused BEFORE parsing | scripted |
+| W7 | Real names that mean "here" | `http://localhost/` resolves to loopback | /etc/hosts | blocked by the guard through the real system resolver | live (real DNS, no network traffic sent) |
+| W8 | The real cause hidden by robots.txt | a blocked or unresolvable host reported as `robots_unavailable`, because robots.txt is fetched first | order of operations | host problems (blocked, DNS, TLS, refused) are reported as themselves; only HTTP-level robots problems are `robots_unavailable` | **found by a test** |
+| W9 | Gzip bomb | 60 MB of `A` in 60 KB | compression | the cap counts decoded bytes. One network read can still expand to tens of megabytes before the cap check runs | scripted; the worst case per read is not measured |
+| W10 | Tavily plan limit and malformed results | HTTP 432/433, or results that are not objects or have unusable URLs | provider | 432/433 are `SearchQuotaError` (never retried); bad results are dropped and counted | scripted; **the search client has not yet been run against the real Tavily** |
+

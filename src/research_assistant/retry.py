@@ -10,17 +10,41 @@ Rules (each one is a decision you can argue with):
      but if it exceeds the remaining budget we give up now instead of sleeping uselessly.
 `sleep`, `clock` and `rng` are parameters so tests and demos run instantly and deterministically.
 """
+import math
 import random
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Callable, TypeVar
 
 from research_assistant.config import Settings
-from research_assistant.errors import LLMError, RateLimitedError
+from research_assistant.errors import ServiceError
 from research_assistant.logging_setup import get_logger
 
 T = TypeVar("T")
 MAX_DELAY_S = 30.0
 log = get_logger("retry")
+
+
+def parse_retry_after(value: str | None, now: datetime | None = None) -> float | None:
+    """A Retry-After header is either delta-seconds ("7", "1.5") or an HTTP date. Anything else, a negative number,
+    NaN or infinity is treated as absent (None) so a hostile or broken header can never make us sleep forever or
+    never. A date already in the past means "retry now" (0.0)."""
+    if value is None or not value.strip():
+        return None
+    text = value.strip()
+    try:
+        seconds = float(text)
+    except ValueError:
+        try:
+            when = parsedate_to_datetime(text)
+        except (TypeError, ValueError):
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        seconds = (when - (now or datetime.now(timezone.utc))).total_seconds()
+        return max(seconds, 0.0) if math.isfinite(seconds) else None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
 def backoff_delay(attempt: int, base: float, rng: Callable[[], float]) -> float:
@@ -43,7 +67,7 @@ def retry_call(
     for attempt in range(1, settings.max_attempts + 1):
         try:
             return fn(attempt)
-        except LLMError as e:
+        except ServiceError as e:
             e.attempts = attempt  # lets callers/logs know how many tries it took
             if not e.retryable:
                 log.info("retry_giveup", reason="not_retryable", attempt=attempt, error_type=type(e).__name__)
@@ -52,7 +76,8 @@ def retry_call(
                 log.warning("retry_giveup", reason="max_attempts", attempt=attempt, error_type=type(e).__name__)
                 raise
 
-            server_hint = e.retry_after if isinstance(e, RateLimitedError) else None
+            hint = getattr(e, "retry_after", None)  # RateLimitedError and SearchRateLimitedError carry one
+            server_hint = hint if isinstance(hint, (int, float)) and math.isfinite(hint) and hint >= 0 else None
             if server_hint is not None:
                 delay, source = server_hint, "retry_after_header"
             else:
