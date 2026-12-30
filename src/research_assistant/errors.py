@@ -19,7 +19,9 @@ question: "is it worth trying again?"
     |  |- SearchTransientError    retry might help
     |  |   `- SearchRateLimitedError  carries retry_after
     |  |- SearchAuthError, SearchQuotaError, SearchRequestError   never retried
-    `- RankerUnavailableError  the reranker could not be used (model missing, service down)
+    `- RankerUnavailableError  the reranker could not be used (bad key, quota, service down, a reply we cannot trust)
+        `- RankerTransientError    retry might help
+            `- RankerRateLimitedError  carries retry_after
 
 `retryable` is the flag retry.py reads. ModelOutputError is NOT retried by the transport retry loop:
 repeating an identical request tends to repeat the failure, so structured.py handles it differently
@@ -117,3 +119,14 @@ class SearchRequestError(SearchError):
 
 class RankerUnavailableError(ServiceError):
     """The reranker cannot be used. Never silently replaced by a weaker ranking (blueprint invariant I8)."""
+
+
+class RankerTransientError(RankerUnavailableError):
+    """A reranker failure that may pass (network, timeout, 5xx, 429). Still a RankerUnavailableError once retries run out."""
+    retryable = True
+
+
+class RankerRateLimitedError(RankerTransientError):
+    def __init__(self, message: str, *, retry_after: float | None = None, **kw):
+        super().__init__(message, **kw)
+        self.retry_after = retry_after

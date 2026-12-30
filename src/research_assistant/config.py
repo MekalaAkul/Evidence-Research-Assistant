@@ -35,6 +35,9 @@ class Settings(BaseSettings):
 
     # --- which model ---------------------------------------------------------
     model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    # Web mode: a DIFFERENT model checks each claim against its cited sentences (Phase 0 bake-off: Ultra verifies). Same family,
+    # so some blind spots may be shared.
+    verifier_model: str = "nvidia/nemotron-3-ultra-550b-a55b"
     # Only "none" and "high" are listed by BOTH chat models we use (Super VL also has "low", Ultra "medium").
     reasoning_effort: Literal["none", "high"] = "high"
     # auto: ask the API to enforce the JSON schema where the model is known to support it; prompt: write the schema into the prompt.

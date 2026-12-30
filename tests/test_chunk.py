@@ -183,6 +183,44 @@ def test_table_rows_are_never_merged_with_prose():
     assert not any("| Gauge" in p.text and "Afterwards" in p.text for p in ps)
 
 
+# A web page can put ALL its prose in one table cell (found on National Park Service pages in Phase E: the whole page became a "header",
+# which is displayed but never quoted, so the page vanished and only "Last updated" survived).
+def one_row_table(n_sentences: int) -> str:
+    return "| " + para(n_sentences) + " |"
+
+
+def test_a_one_row_table_of_prose_is_chunked_like_prose_and_nothing_is_lost():
+    text = "# T\n\n" + one_row_table(40) + "\n\nLast updated: May 7, 2018"
+    ps = chunk_document(doc_of(text), URL)
+    assert all(p.header == "" for p in ps)                                      # no separator row means no header
+    assert all(words(p.text) <= HARD_MAX for p in ps) and len(ps) >= 4
+    for i in range(40):
+        assert any(sentence(i) in p.text for p in ps), i                         # every sentence is quotable, whole
+    cut = [p for p in ps if "Gauge" in p.text]
+    assert all(p.text.rstrip().endswith((".", "|")) for p in cut)                # cut between sentences, not mid-sentence
+    assert not any(p.text.startswith("|") for p in cut) and not any(p.text.rstrip().endswith(" |") for p in cut)   # the cell's outer pipes are not text
+    assert all(text[p.start:p.end] == p.text for p in ps)
+
+
+def test_a_table_without_a_separator_row_has_no_header_to_hide():
+    rows = "\n".join(f"| {sentence(i)} | note {i} |" for i in range(40))
+    ps = chunk_document(doc_of("# T\n\n" + rows), URL)
+    assert all(p.header == "" for p in ps) and sum(sentence(i) in p.text for p in ps for i in range(40)) >= 40
+
+
+def test_one_row_table_with_one_enormous_sentence_falls_back_to_word_pieces():
+    big = "| " + " ".join(f"word{i}" for i in range(500)) + ". |"
+    ps = chunk_document(doc_of("# T\n\n" + big), URL)
+    assert len(ps) >= 3 and all(words(p.text) <= HARD_MAX for p in ps)
+    assert "word0" in ps[0].text and "word499" in ps[-1].text
+
+
+def test_a_header_only_table_whose_cells_hold_the_prose_is_not_swallowed_as_its_own_header():
+    text = "# T\n\n" + one_row_table(40) + "\n|---|"
+    ps = chunk_document(doc_of(text), URL)
+    assert all(p.header == "" for p in ps) and all(sentence(i) in "".join(p.text for p in ps) for i in range(40))
+
+
 # ---- identity -------------------------------------------------------------------------------------------------------------------------
 def test_cid_is_short_stable_and_depends_on_where_and_what():
     text = "# T\n\n" + para(8)

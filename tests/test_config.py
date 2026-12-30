@@ -156,6 +156,14 @@ def test_the_example_env_file_lists_every_setting_and_only_real_ones():
     assert listed == fields, (sorted(listed - fields), sorted(fields - listed))
 
 
+def test_conftest_clears_every_setting_from_env():
+    """Isolation guard: no test may leak a developer's env var for any Settings field."""
+    from conftest import ENV_VARS
+    fields = {name.upper() for name in Settings.model_fields}
+    missing = sorted(fields - set(ENV_VARS))
+    assert not missing, missing
+
+
 # ---- Phase B: Tavily and fetch settings ---------------------------------------------------------------------------
 def test_web_defaults():
     s = make_settings()

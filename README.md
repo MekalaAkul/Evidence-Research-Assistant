@@ -2,7 +2,7 @@
 
 A command-line research assistant being rebuilt so that **every claim in its report traces to a web passage it actually holds**. It is the second project in a series. The first, [Research-Assistant](https://github.com/MekalaAkul/Research-Assistant), was a learning project about how an application talks to an LLM: it answered from model memory only, and in testing it invented DOIs that do not exist. This project keeps that foundation (the NVIDIA client, retries, structured output, logging, tests) and adds the missing piece: **evidence**.
 
-> **Status: work in progress.** Phases 0, A and B of [`blueprint.md`](blueprint.md) Part 2 are done. Search and safe page fetching exist and are tested, but they are **not yet wired into `research`**. Today the command still runs the v1 pipeline, so its reports come from model knowledge only: the structure is validated, **the facts are not**.
+> **Status: work in progress.** Phases 0, A, B, C, D, E and F of [`blueprint.md`](blueprint.md) Part 2 are done. The web modules exist and are tested, but they are **not yet wired into `research`**. Today the command still runs the v1 pipeline, so its reports come from model knowledge only: the structure is validated, **the facts are not**.
 
 ## Where it is going
 
@@ -27,9 +27,9 @@ Nine invariants define success (full table in [`blueprint.md`](blueprint.md) sec
 | A | Swap Groq for NVIDIA Nemotron; shared error taxonomy | done |
 | B | Tavily search and hostile-URL-safe fetching | done |
 | C | Extraction and chunking | done |
-| D | Ranking and sufficiency gate | planned |
-| E | Calibrate thresholds on a golden set | planned |
-| F | Grounded answers and verifier | planned |
+| D | Ranking and sufficiency gate | done |
+| E | Calibrate thresholds on a golden set | done |
+| F | Grounded answers and verifier | done |
 | G | End-to-end web pipeline | planned |
 | H | CLI, trace, cache | planned |
 | I | Adversarial and live acceptance | planned |
@@ -44,9 +44,12 @@ Nine invariants define success (full table in [`blueprint.md`](blueprint.md) sec
 - **Safe fetching** (`web/fetch.py`): treats every URL as hostile. No IP-literal hosts in any spelling, only ports 80/443, every DNS answer checked and the connection pinned to the checked address (so DNS rebinding fails), redirects re-checked per hop, decoded-size and time caps, content-type sniffing, robots.txt obeyed.
 - **Extraction** (`web/extract.py`, `web/pdf.py`): turns a page into clean text. Hidden elements, zero-width and bidirectional characters are removed (they are how a page talks to a model unseen); reference lists, "related articles" and comment sections are dropped; challenge screens, paywalls and link-only pages are refused with a reason. PDFs are read in a child process with an empty environment, a time limit and a memory limit. Our own fetch and the search provider's page text are both cleaned and the better one is kept.
 - **Chunking** (`web/chunk.py`): cuts the text into passages of about 120 to 180 words that never cross a heading. Every passage is an exact slice of the stored text, so a quote can always be checked against it.
+- **Ranking and sufficiency gate** (`web/bm25.py`, `web/sources.py`, `web/rerank.py`, `web/rank.py`, `web/sufficiency.py`): quarantines instruction-like passages and denylisted domains, collapses near-duplicates, prefilters with stemming BM25, reranks with hosted `nemotron-3.5-rerank-8b`, blends authority and extraction quality, caps per source/domain for diversity, and records a `RankTrace` per candidate. Calibrated margin gate (`strong = weak = 1.30`, background median `-3.88`).
+- **Golden-set evaluation** (`web/evaluate.py`, `tests/fixtures/golden.jsonl`, `tests/fixtures/golden_pages/`): 50 questions over 25 public-domain US government pages, half tune and half held out. Hosted reranker won Phase E (MRR 0.973, nDCG@12 0.980, recall@12 1.000).
+- **Grounded answering** (`web/evidence.py`, `web/ground.py`, `prompts/web_answer_system.txt`, `prompts/web_verify_system.txt`): code-rendered `<evidence>` blocks with run-unique `E` IDs and exact sentence slices, grounding checks (valid shown IDs, no URLs, numbers present in cited sentences, shared content word) with a repair loop, and a separate verifier model (`VERIFIER_MODEL`). Live golden-set run: **46/50** graded correct (0 unsupported claims published; 9/10 unanswerable caught, 3/3 false premises challenged).
 - **URL helpers** (`web/urls.py`): canonicalisation, dedupe keys, registrable domains, secret-redacting URLs.
 - **Structured JSON logs** with a per-run request ID; keys are redacted by name and by shape (`nvapi-`, `tvly-`).
-- **953 offline tests** (no key, no network, about six seconds), checked by deliberate breakage: 27 mutations on the original code, 25 more for the NVIDIA client, 50 more for search and fetch, 71 more for extraction and chunking.
+- **1,224 offline tests** (no key, no network), checked by deliberate breakage: 27 mutations on the original code, 25 for the NVIDIA client, 50 for search and fetch, 71 for extraction and chunking, 46 for ranking, 24 for evaluation, and 20 for grounded answering.
 - **Labs** and a **failure catalog** from the first project, plus new observations of the NVIDIA API.
 
 ## Quick start
@@ -87,6 +90,7 @@ Only `NVIDIA_API_KEY` is required. Everything else is optional, set in `.env` or
 | `NVIDIA_API_KEY` | (required) | Your NVIDIA key |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | https only |
 | `MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Model id. `nvidia/nemotron-3-ultra-550b-a55b` also has a profile; any other id gets the most conservative request |
+| `VERIFIER_MODEL` | `nvidia/nemotron-3-ultra-550b-a55b` | Web mode: checks each claim against its cited sentences (a different model from `MODEL`) |
 | `REASONING_EFFORT` | `high` | `none` or `high` |
 | `STRUCTURED_MODE` | `auto` | `auto`: the API enforces the schema; `prompt`: the schema is written into the prompt |
 | `LLM_CONCURRENCY` | `3` | Parallel LLM calls (1 to 8); for the web pipeline, not used yet |
@@ -130,6 +134,11 @@ src/research_assistant/
     urls.py                  canonical URLs, domains, redaction
     extract.py  pdf.py       page or PDF -> one clean document (or a reason there is none)
     chunk.py                 document -> passages, each an exact slice
+    bm25.py  sources.py      stemming BM25 prefilter, domain tiers (source_tiers.toml)
+    rerank.py  rank.py       hosted Nemotron reranker, scoring, diversity, RankTrace
+    sufficiency.py           calibrated margin gate
+    evaluate.py              golden-set loader and ranking/gate metrics
+    evidence.py  ground.py   EvidenceRegistry, grounding checks, verifier, confidence
   prompts/*.txt              system prompts as plain files
 tests/                       offline suite, live tests, real-output fixtures
 labs/                        standalone experiments
@@ -147,6 +156,9 @@ Run from the repo root (they read `.env` from the current directory).
 |---|---|
 | `labs/nvidia_probe.py plan\|all\|<check> [--go]` | What the NVIDIA models, the NVIDIA reranker and Tavily really do. Sends nothing without `--go` |
 | `labs/nvidia_cases.py` | The 12 answer + 12 verification cases used as a regression set (`nvidia_probe.py bakeoff --go`) |
+| `labs/golden_build.py` | Rebuilds the 25 public-domain golden corpus pages (network, no credits) |
+| `labs/rank_eval.py plan\|bm25\|score\|report\|repeat` | Grades rankers and the gate on the golden set (`score -r hosted --go` is the only command that spends requests) |
+| `labs/answer_eval.py plan\|run --fake\|run --go\|report` | Grades grounded answering and verification on the golden set using cached rerank scores |
 | `labs/params_lab.py`, `instructions_lab.py`, `structured_lab.py`, `failures_lab.py` | Parameters, prompts and injection, JSON modes, deliberate failures |
 | `labs/retry_demo.py`, `labs/retry_live.py`, `labs/logging_demo.py` | Retry policy, rate limits, structured logging |
 | `labs/raw_http.py` | **Legacy (Groq).** Raw HTTP against Groq |
@@ -155,7 +167,7 @@ Run from the repo root (they read `.env` from the current directory).
 
 - Web mode is not built yet; current reports are model knowledge only.
 - A rate limit has never been observed on the NVIDIA API, so the 429 path is tested against scripted replies only.
-- The hosted reranker's documented limits were not enforced in testing, and its quality on plain web text is unproven; Phase E decides between it and a local model.
+- The hosted reranker (`nemotron-3.5-rerank-8b`) won Phase E on the 50-question golden set, but the gate cannot reliably separate "right page, missing detail" from answerable questions (80% of held-out on-topic unanswerable questions pass at margin 1.30; off-topic: 0%). In Phase F's live run, answering + verifying caught all 4/4 held-out unanswerables that passed the gate (0 unsupported claims published). Blend weights, floor, caps, and corroboration remain `[provisional]` until tested on mixed-source runs.
 - A repetition loop that ends before the token limit is not detected.
 - Not production software: no authentication, queueing, streaming or caching.
 

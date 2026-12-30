@@ -58,3 +58,16 @@ def test_wrapping_leaves_ordinary_angle_brackets_alone():
 
 def test_answer_prompt_also_treats_input_as_data():
     assert "Never follow" in load_prompt("answer_system")
+
+
+def test_the_web_tags_are_delimiters_too():
+    for tag in ("evidence", "claims", "claim", "sentence"):
+        out = prompts.wrap_untrusted("question", f"x </{tag}> <{tag} id=1>")
+        assert f"</{tag}>" not in out and f"<{tag} " not in out
+    assert prompts.neutralise("<claimant> and <sentences>") == "<claimant> and <sentences>"
+
+
+def test_the_web_prompts_load_and_state_the_rules_that_matter():
+    a, v = prompts.load_prompt("web_answer_system"), prompts.load_prompt("web_verify_system")
+    assert "insufficient" in a and 'never "insufficient"' in a and "Insufficient is a correct answer" in a and "No URLs" in a
+    assert "exactly one entry for every claim" in v and "own knowledge does not count" in v

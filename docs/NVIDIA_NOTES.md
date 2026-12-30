@@ -119,4 +119,4 @@ One real `uv run research --json "Why did the Bronze Age collapse?"` on the defa
 | Key safety | the exact key and any `nvapi-` shape appeared 0 times in stdout, stderr and `logs/app.jsonl` |
 | Live tests | 4 of 4 passed (bad key: single attempt; unknown model: permanent; `max_tokens=5`: reported as truncation; end-to-end CLI: report validates). 62 s |
 
-Still not observed on NVIDIA: a 429, a 202, a repair, a schema fallback, or a truncation in the pipeline itself. Those paths are tested only against scripted replies.
+Still not observed on NVIDIA: a 429, a 202, a repair, a schema fallback, or a truncation in the pipeline itself. Those paths are tested only against scripted replies. (A real **503** `Service temporarily unavailable` was observed on 2026-12-30 during `labs/answer_eval.py run --go` on `a11`; retried after 1.0 s backoff and succeeded on attempt 2.)

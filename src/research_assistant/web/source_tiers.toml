@@ -1,0 +1,40 @@
+# Who published a page: a PRIOR about the publisher, not a verdict on the page. [provisional]: Phase E reviews these.
+#
+# [tiers]  authority per tier, 0 to 1. C is where an unknown publisher lands. X is a denylist: its sources are excluded.
+# [rules]  tier -> entries. An entry matches a site when the site's registrable domain IS the entry or ENDS WITH ".<entry>"
+#          (so "gov" matches nasa.gov, and evil-nature.com or nature.com.evil.net do NOT match "nature.com").
+#          The longest matching entry wins. An entry is written once, in one tier. Lower-case, no wildcards, no scheme.
+# [notes]  entry -> a caveat shown next to the source.
+#
+# Tier meanings: A primary, official or peer-reviewed. B reference or established news. C unknown. D user-generated.
+
+[tiers]
+A = 1.0
+B = 0.75
+C = 0.5
+D = 0.25
+X = 0.0
+
+[rules]
+A = [
+  "gov", "mil", "edu", "int", "gov.uk", "ac.uk", "gov.au", "edu.au", "gc.ca", "europa.eu",
+  "nature.com", "science.org", "cell.com", "thelancet.com", "nejm.org", "pnas.org", "springer.com", "wiley.com",
+  "sciencedirect.com", "ieee.org", "acm.org", "plos.org", "jstor.org",
+  "w3.org", "ietf.org", "iso.org", "python.org", "kernel.org",
+]
+B = [
+  "wikipedia.org", "britannica.com", "worldhistory.org", "arxiv.org", "biorxiv.org", "medrxiv.org",
+  "bbc.com", "bbc.co.uk", "reuters.com", "apnews.com", "nytimes.com", "theguardian.com", "washingtonpost.com",
+  "smithsonianmag.com", "nationalgeographic.com", "scientificamerican.com", "economist.com",
+]
+C = []
+D = [
+  "facebook.com", "x.com", "twitter.com", "reddit.com", "quora.com", "medium.com", "substack.com", "blogspot.com",
+  "wordpress.com", "tumblr.com", "youtube.com", "pinterest.com", "linkedin.com", "brainly.com",
+]
+X = []
+
+[notes]
+"arxiv.org" = "preprint, not peer reviewed"
+"biorxiv.org" = "preprint, not peer reviewed"
+"medrxiv.org" = "preprint, not peer reviewed"

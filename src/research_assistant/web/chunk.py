@@ -9,7 +9,9 @@ always be checked against the stored document and a citation can never point at 
   * Passages aim for 120 to 180 words and never exceed 220. Smaller leftovers are merged within the section; a whole section that
     is smaller than 25 words is kept as it is, not thrown away.
   * A table is one unit if it fits. A bigger table is cut between rows; the header rows are shown with every part (`header`) but
-    are not part of the quotable text, which is just the rows.
+    are not part of the quotable text, which is just the rows. Only a table with a separator row (`|---|`) HAS a header: a one-row
+    "table" is a page layout trick (a whole page of prose in one cell, seen on National Park Service pages) and is chunked like prose,
+    cut at sentence boundaries, without the cell's outer pipes.
 """
 import hashlib
 import re
@@ -147,9 +149,31 @@ def _units(text: str, kind: str, start: int, end: int, para: int, table_no: int)
         w = count_words(text[s:e])
         if w <= HARD_MAX:
             out.append(_Unit(s, e, w, para, group))
-        else:
-            out += [_Unit(a, b, count_words(text[a:b]), para, group) for a, b in _word_pieces(text, s, e)]
+            continue
+        spans = [(s, e)]
+        if kind == "table":                                   # one huge row: cut it like prose, minus the cell's outer pipes
+            a, b = _inside_pipes(text, s, e)
+            spans = [(a + x, a + y) for x, y in split_sentences(text[a:b])] or spans
+        for x, y in spans:
+            if count_words(text[x:y]) <= HARD_MAX:
+                out.append(_Unit(x, y, count_words(text[x:y]), para, group))
+            else:
+                out += [_Unit(a, b, count_words(text[a:b]), para, group) for a, b in _word_pieces(text, x, y)]
     return out
+
+
+def _inside_pipes(text: str, start: int, end: int) -> tuple[int, int]:
+    """The span of a table row without its leading `|` and trailing `|` (and the spaces next to them)."""
+    a, b = start, end                                  # a line never starts or ends with spaces: normalize_text strips them
+    if a < b and text[a] == "|":
+        a += 1
+    if b > a and text[b - 1] == "|":
+        b -= 1
+    while a < b and text[a] in " \t":
+        a += 1
+    while b > a and text[b - 1] in " \t":
+        b -= 1
+    return a, b
 
 
 def _pack(units: list[_Unit]) -> list[list[_Unit]]:
@@ -172,8 +196,9 @@ def _pack(units: list[_Unit]) -> list[list[_Unit]]:
 
 
 def _header_of(text: str, start: int, end: int) -> str:
+    """The header rows of a markdown table: the first line and its separator row. A block with no separator row has no header."""
     lines = text[start:end].split("\n")
-    return "\n".join(lines[:2]) if len(lines) > 1 and re.match(r"^\|?\s*:?-{2,}", lines[1]) else lines[0]
+    return "\n".join(lines[:2]) if len(lines) > 2 and re.match(r"^\|?\s*:?-{2,}", lines[1]) else ""
 
 
 def chunk_document(doc: ExtractedDoc, canonical_url: str, source_id: str = "") -> list[Passage]:
@@ -225,7 +250,7 @@ def chunk_document(doc: ExtractedDoc, canonical_url: str, source_id: str = "") -
         if kind == "table" and count_words(text[start:end]) > HARD_MAX:
             table_no += 1
             headers[f"table:{table_no}"] = _header_of(text, start, end)
-            hdr_lines = headers[f"table:{table_no}"].count("\n") + 1
+            hdr_lines = headers[f"table:{table_no}"].count("\n") + 1 if headers[f"table:{table_no}"] else 0
             body_start = start + sum(len(l) + 1 for l in text[start:end].split("\n")[:hdr_lines])
             section += _units(text, kind, body_start, end, para_no, table_no)
         else:
